@@ -83,14 +83,13 @@ You can turn off every part in Settings. `Ctrl + Shift + X` hides the whole over
 
 ## What it never does
 
-- **Read or change the game’s memory.** Peel uses what League itself shares with other programs, and the picture on your screen.
-- **Track enemy ultimates or summoner spells, or show win rates of augments.** Riot forbids both.
-- **Ban, pick or swap by itself.** Your champion only changes when you click one.
+- **Hack the game.** Riot’s terms forbid hacks, cheats and bots. Peel injects nothing into League, and never reads or changes its memory. It uses what League itself shares with other programs, and the picture on your screen.
+- **Play for you.** Peel never presses a key or clicks anything in the game.
+- **Take your data.** We don’t collect or store any of it. Your games and settings stay on your own computer, and your name is never sent anywhere.
 
 ## Your data
 
 - Your settings and games are in one file on your own computer. On Windows it’s `%APPDATA%\gg.peelapp\peel.db`. The names of people you play with aren’t saved.
-- While a Summoner’s Rift game loads, Peel looks up the other players’ ranked records on OP.GG by their Riot ID. You can turn that off in Settings. Your own name is never sent.
 - There is no account, no ads and no tracking.
 
 ## Where the numbers come from
@@ -124,16 +123,8 @@ cd src-tauri && cargo test    # all tests
 | `src` | The two windows, in Svelte |
 | `docs` | The website |
 
-### Releases
-
-**Release files** under Actions builds Peel for Windows, Mac or both, and leaves the files in a draft. `pnpm release` then signs the draft with a key that isn’t on GitHub and publishes it. Peel only updates to files with that signature. You can check that a file was built here, from this code:
-
-```
-gh attestation verify Peel.exe --repo DanielHosseini/Peel
-```
-
 ## Legal
 
-The code is here so that you can see what Peel does. It has no open source licence.
+The code is under the [MIT licence](LICENSE). You can use, change and share it, as long as you keep the copyright notice. That doesn’t cover what belongs to others, such as Riot’s pictures and game data, or the numbers from the sites above.
 
 Peel isn’t endorsed by Riot Games and doesn’t reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
