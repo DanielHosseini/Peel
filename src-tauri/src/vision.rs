@@ -25,7 +25,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 /// Find augment names among the words on screen, with places in League's units (see `UNITS`). Names may wrap over two lines inside a card, and
-/// text recognition may misread a letter. One name alone is not an offer, unless something else is written on the next card.
+/// text recognition may misread a letter. One name alone is not an offer, unless it's in the place of a card and something is written on the other two as well.
 pub fn find_offers(words: &[Word], known: &[Augment]) -> Vec<Offer> {
     // Words close together on one line form a phrase. Going left to right and comparing middles keeps
     // short words such as "of" on the line they belong to.
@@ -66,9 +66,12 @@ pub fn find_offers(words: &[Word], known: &[Augment]) -> Vec<Offer> {
     }
     best.sort_by(|a, b| a.x.total_cmp(&b.x));
     best.truncate(4);
-    let next = |o: &Offer| phrases.iter().any(|p| (p.y - o.y).abs() < 43.0 && (330.0..900.0).contains(&(p.x + p.w / 2.0 - o.x).abs()));
-    if best.len() >= 2 || best.first().is_some_and(next) { best } else { vec![] }
+    let written = |y: f64, x: f64| phrases.iter().any(|p| (p.y - y).abs() < 43.0 && (p.x + p.w / 2.0 - x).abs() < 40.0);
+    let in_place = |o: &Offer| CARDS.iter().any(|x| (o.x - x).abs() < 40.0) && CARDS.iter().all(|x| written(o.y, *x));
+    if best.len() >= 2 || best.first().is_some_and(in_place) { best } else { vec![] }
 }
+/// Some items have the name of an augment, such as The Brutalizer. Without a name that only an augment has, it's the shop that is open. Only three of them can't be that.
+pub fn is_shop(found: &[Offer], sold: impl Fn(i64) -> bool) -> bool { found.len() < 3 && found.iter().all(|o| sold(o.id)) }
 
 /// The cards in front of you, as the last few looks saw them. Looking often means that one look can miss a name, and that must not make a letter blink.
 #[derive(Debug, Default)]
@@ -109,6 +112,8 @@ pub fn board_area(r: Rect) -> Rect { let h = r.h as f64; Rect { x: r.x + r.w / 2
 /// These are its own numbers, from `kiwiaugmentselection` on CommunityDragon: a card goes from 237 to 823, and its name from 498 to 531, or higher with two lines.
 pub const UNITS: f64 = 1200.0;
 pub const CARD_TOP: f64 = 237.0;
+/// The middle of each of the three cards, from the middle of the screen.
+const CARDS: [f64; 3] = [-409.0, 0.0, 409.0];
 /// Only the names on the cards. That is read in a few milliseconds, so it can be done many times a second.
 pub fn names_area(r: Rect) -> Rect {
     let at = |v: f64| (v * r.h as f64 / UNITS).round() as i32;

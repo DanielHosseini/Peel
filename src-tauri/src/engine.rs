@@ -1323,7 +1323,7 @@ impl<R: Runtime> Engine<R> {
             took = look.elapsed();
             // One look without a picture says nothing about the cards. After a second nobody knows whether they are still there.
             if found.is_some() { seen_at = now; } else if now - seen_at < 1.0 { continue; }
-            let found = found.unwrap_or_default();
+            let found = found.filter(|f| !vision::is_shop(f, |id| data.sold(id))).unwrap_or_default();
             // Nothing where the names should be: then the whole middle is read once, in case League has moved them. Without any cards that is only now and then.
             round += 1;
             wide = !wide && found.is_empty() && (!hand.is_empty() || round % 12 == 0);

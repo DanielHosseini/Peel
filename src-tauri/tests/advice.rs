@@ -258,11 +258,27 @@ fn finds_cards_even_wrapped_or_misread() {
     let twice = [w[0].clone(), w[5].clone(), w[6].clone(), word("Goliath", 1000.0, 320.0)];
     assert_eq!(find_offers(&twice, &a).len(), 2, "a card that mentions another one is not a third card");
     assert!(find_offers(&[word("Goliath", 300.0, 300.0)], &a).is_empty(), "one word in chat is not an offer");
-    let new = |y: f64| find_offers(&[word("Goliath", 300.0, 300.0), word("Brandnewcard", 700.0, y)], &a).len();
-    assert_eq!((new(302.0), new(420.0)), (1, 0), "a card too new to be known doesn't hide the letter of the one beside it");
+    let mid = |t: &str, x: f64, y: f64| word(t, x - t.len() as f64 * 6.0, y);
+    let new = |x: f64, y: f64| find_offers(&[mid("Brandnewcard", -409.0, 500.0), mid("Goliath", x, 500.0), mid("Anothernewone", 409.0, y)], &a).len();
+    assert_eq!((new(0.0, 502.0), new(0.0, 620.0), new(120.0, 502.0)), (1, 0, 0), "cards too new to be known don't hide the letter of the one beside them, but a name anywhere else is no card");
     assert_eq!(find_offers(&[word("Go1iath", 300.0, 300.0), word("Maglc", 700.0, 300.0), word("Mlssi1e", 770.0, 300.0)], &a).len(), 2, "l, i and 1 look the same");
     let mut same: HashMap<String, String> = HashMap::new();
     for x in &a { let n = x.name.to_lowercase(); assert_eq!(*same.entry(n.replace(['i', '1'], "l").replace('0', "o")).or_insert(n.clone()), n, "two cards that only differ in letters that look the same"); }
+}
+
+#[test]
+fn items_in_the_shop_are_not_cards() {
+    let s = statics();
+    let id = |name: &str| s.augments.iter().find(|a| a.name == name).unwrap().id;
+    let offer = |names: &[&str]| names.iter().zip([-409.0, 0.0, 409.0]).map(|(n, x)| Offer { id: id(n), x, y: 500.0 }).collect::<Vec<_>>();
+    let shop = |names: &[&str]| is_shop(&offer(names), |id| s.sold(id));
+    assert!(s.sold(id("The Brutalizer")) && !s.sold(id("Goliath")));
+    assert!(shop(&["The Brutalizer"]) && shop(&["The Brutalizer", "Wooglet's Witchcap"]), "items with the name of an augment");
+    assert!(!shop(&["The Brutalizer", "Goliath"]) && !shop(&["Goliath"]), "no item is called Goliath");
+    assert!(!shop(&["The Brutalizer", "Wooglet's Witchcap", "Cruelty"]), "three in a row are cards");
+    // What the shop looked like to Peel before: the name of an item, and any other text on the same line.
+    let line = [word("The", 300.0, 420.0), word("Brutalizer", 342.0, 420.0), word("Black", -250.0, 421.0), word("Cleaver", -184.0, 421.0)];
+    assert!(find_offers(&line, &s.augments).is_empty());
 }
 
 #[test]

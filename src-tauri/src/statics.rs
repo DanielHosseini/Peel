@@ -151,6 +151,8 @@ pub fn read_augments(v: &Value) -> Vec<Augment> {
 }
 
 impl Statics {
+    /// Whether an item has the same name as this augment.
+    pub fn sold(&self, augment: i64) -> bool { self.augments.iter().find(|a| a.id == augment).is_some_and(|a| self.items.values().any(|i| i.name.eq_ignore_ascii_case(&a.name))) }
     /// The game data in the database, when all of it is there.
     pub fn kept() -> Option<Self> { store().get::<Self>(KIND, "").filter(Self::complete).map(Self::finish) }
     /// The newest there is. With data there already, a slow network must not hold this up for long.
