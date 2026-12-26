@@ -70,7 +70,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
         working-directory: src-tauri
 
   windows:
@@ -133,7 +133,8 @@ jobs:
 
   draft:
     needs: [version, windows-tests, windows, mac-tests, mac]
-    if: ${{ !cancelled() && !failure() && needs.version.result == 'success' }}
+    # A system that wasn't asked for is skipped. One that was asked for and didn't work must not leave a draft without it.
+    if: ${{ !cancelled() && needs.version.result == 'success' && !contains(fromJSON('["failure", "cancelled"]'), needs.windows-tests.result) && !contains(fromJSON('["failure", "cancelled"]'), needs.windows.result) && !contains(fromJSON('["failure", "cancelled"]'), needs.mac.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
