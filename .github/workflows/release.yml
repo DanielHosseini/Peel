@@ -97,11 +97,12 @@ jobs:
           path: Peel.exe
           if-no-files-found: error
 
+  # Both Mac jobs use an Intel Mac, because GitHub often has no free Mac with Apple silicon (macos-latest). The app is built for both kinds either way.
   # Reading pictures and text the way a Mac does can only be tested here. A failure is worth a look, but doesn't stop the release.
   mac-tests:
     needs: version
     if: inputs.platform != 'Windows'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     continue-on-error: true
     permissions:
@@ -111,7 +112,7 @@ jobs:
   mac:
     needs: version
     if: inputs.platform != 'Windows'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 60
     permissions: *signed
     steps:
@@ -133,8 +134,8 @@ jobs:
 
   draft:
     needs: [version, windows-tests, windows, mac-tests, mac]
-    # A system that wasn't asked for is skipped. One that was asked for and didn't work must not leave a draft without it.
-    if: ${{ !cancelled() && needs.version.result == 'success' && !contains(fromJSON('["failure", "cancelled"]'), needs.windows-tests.result) && !contains(fromJSON('["failure", "cancelled"]'), needs.windows.result) && !contains(fromJSON('["failure", "cancelled"]'), needs.mac.result) }}
+    # Skipped means that it wasn't asked for. Anything else but success must not leave a draft without that system: GitHub also says "abandoned", when it had no machine.
+    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.windows-tests.result) && contains(fromJSON('["success", "skipped"]'), needs.windows.result) && contains(fromJSON('["success", "skipped"]'), needs.mac.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
