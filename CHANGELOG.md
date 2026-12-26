@@ -2,6 +2,10 @@
 
 The text below a version is also the text of its release.
 
+## 0.1.1
+
+- **ARAM Mayhem:** Items in the shop no longer get an augment letter. Some items have the same name as an augment, such as The Brutalizer, so Peel could take them for a card.
+
 ## 0.1.0
 
 The first Peel for everyone.
