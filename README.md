@@ -4,10 +4,10 @@
 
 # Peel
 
-**A League of Legends companion that sets your runes, spells and items, and shows only what you need during the game.**
+**A League of Legends companion that sets your runes, spells and items, and tells you who to take in ARAM.**
 
 [![Newest version](https://img.shields.io/github/v/release/DanielHosseini/Peel?label=version&color=5aa9ff&labelColor=15171c)](https://github.com/DanielHosseini/Peel/releases/latest)
-[![Windows and macOS](https://img.shields.io/badge/for-Windows%20and%20macOS-5aa9ff?labelColor=15171c)](#get-it)
+[![Windows and macOS](https://img.shields.io/badge/for-Windows%20and%20macOS-5aa9ff?labelColor=15171c)](#download)
 
 [Website](https://danielhosseini.github.io/Peel/) &nbsp; [Download](https://github.com/DanielHosseini/Peel/releases/latest) &nbsp; [Report a problem](https://github.com/DanielHosseini/Peel/issues)
 
@@ -15,27 +15,29 @@
 
 </div>
 
-Peel follows you from the queue to the end of the game. It’s made with ARAM and ARAM Mayhem in mind, and it’s just as much at home on Summoner’s Rift. It’s one small program written in Rust, and it doesn’t need Overwolf.
+Peel is mainly for ARAM and ARAM Mayhem, but it works on Summoner’s Rift too. It’s one small program written in Rust, and it doesn’t need Overwolf.
 
-## Get it
+The picture above is the loading screen of a ranked game. The games and players in the pictures are made up.
 
-Peel updates itself after this, but never during a champion select or a game.
+## Download
+
+After this, Peel updates itself, but never during a champion select or a game.
 
 ### Windows 10 or 11
 
-1. Download [`Peel.exe`](https://github.com/DanielHosseini/Peel/releases/latest/download/Peel.exe) and put it in a folder of your own, such as Documents. There is no installer.
+1. Download [`Peel.exe`](https://github.com/DanielHosseini/Peel/releases/latest/download/Peel.exe) and put it in a folder of your own, such as Documents. There’s no installer.
 2. Open it. The first time, Windows may say that it doesn’t know the program. Click **More info**, then **Run anyway**.
-3. If League is in Fullscreen, Peel shows you how to switch to Borderless. Nothing can be drawn over Fullscreen, so Peel opens on your second screen there.
+3. If League is in Fullscreen, Peel shows you how to switch to Borderless.
 
 ### macOS 13 or newer
 
-1. Open Terminal and paste this line. A download from the browser won’t open, because Peel isn’t registered with Apple.
+1. Paste this line in Terminal. A download from the browser won’t open, because Peel isn’t registered with Apple.
 
    ```
    curl -fsSL https://github.com/DanielHosseini/Peel/releases/latest/download/install-mac.sh | bash
    ```
 
-2. Click “Peel can’t see your game” at the top of the window, then **Allow**, and turn on Peel in the list for screen recording. Without it you get no augment letters, health relic countdowns or trinket reminder. The pictures never leave your Mac.
+2. Click “Peel can’t see your game” at the top of the window, then **Allow**, and turn on Peel in the list for screen recording. Without it you get no augment letters, health relic countdowns or ward reminder. The pictures never leave your Mac.
 3. Set League’s Window Mode to Borderless.
 
 Nobody has tried Peel on a real Mac yet. If you do, please [say how it went](https://github.com/DanielHosseini/Peel/issues).
@@ -46,57 +48,62 @@ Nobody has tried Peel on a real Mac yet. If you do, please [say how it went](htt
 
 <img src="docs/images/champion-select.webp" alt="Champion select in Peel, with both teams, combos, a tip against the lane opponent, runes, spells and the usual build">
 
-- Suggests bans for your lane and your team, then picks and counters.
-- Puts up to three rune pages, your summoner spells and up to four item pages in League. If you change something yourself, Peel leaves it alone.
-- In ARAM and Mayhem it ranks your cards and the bench, and always marks one as the best pick. Click a champion in Peel, and League picks it or swaps to it.
+Peel suggests bans for your lane and your team, then picks and counters. When you have a champion, it puts up to three rune pages, your summoner spells and up to four item pages in League. If you change something yourself, Peel leaves it alone.
+
+### ARAM and Mayhem
 
 <img src="docs/images/aram.webp" alt="ARAM champion select: Teemo is worth the swap">
 
-### In the game
+Peel ranks your cards and the bench, marks one as the best pick and tells you why. Click a champion in Peel, and League picks it or swaps to it.
+
+### During the game
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/overlay-augments.webp" alt="Letters on three Mayhem augments"><br>A letter on every Mayhem augment, for the champion you’re playing. A question mark means that it’s Peel’s own guess.</td>
-<td width="50%"><img src="docs/images/overlay-dead.webp" alt="An item to buy with the reason, and item gold per lane"><br>Items that help against these enemies, and why. While you’re dead you also see who’s ahead.</td>
+<td width="50%"><img src="docs/images/overlay-augments.webp" alt="Letters on three Mayhem augments"><br>Every Mayhem augment gets a letter from S to D for the champion you’re playing. A question mark means Peel is guessing.</td>
+<td width="50%"><img src="docs/images/overlay-objectives.webp" alt="Baron in 12 seconds"><br>Peel reminds you before dragons, Void Grubs, Rift Herald and Baron spawn.</td>
 </tr>
 <tr>
-<td><img src="docs/images/overlay-relics.webp" alt="Countdowns on health relics on the minimap"><br>Countdowns for ARAM’s health relics, right where they lie on the minimap.</td>
-<td><img src="docs/images/overlay-objectives.webp" alt="Baron in 12 seconds"><br>Reminders before dragons, Void Grubs, Rift Herald and Baron.</td>
+<td><img src="docs/images/overlay-dead.webp" alt="An item to buy with the reason, and item gold per lane"><br>Peel tells you which items help against these enemies, and why. While you’re dead, you also see who’s ahead in item gold.</td>
+<td><img src="docs/images/overlay-relics.webp" alt="Countdowns on health relics on the minimap"><br>ARAM’s health relics get a countdown on the minimap.</td>
 </tr>
 <tr>
-<td><img src="docs/images/overlay-benchmark.webp" alt="1.2k ahead against Darius"><br>You against your lane opponent, live. In ARAM it’s against their average.</td>
-<td><img src="docs/images/overlay-trinket.webp" alt="Ward ready"><br>A nudge when your ward is back, and which ability to level next.</td>
+<td><img src="docs/images/overlay-benchmark.webp" alt="1.2k ahead against Darius"><br>You see how you’re doing against your lane opponent. In ARAM, it’s against the average enemy.</td>
+<td><img src="docs/images/overlay-trinket.webp" alt="Ward ready"><br>Peel tells you when your ward is ready, and which ability to level next.</td>
 </tr>
 </table>
 
-You can turn off every part in Settings. `Ctrl + Shift + X` hides the whole overlay and brings it back, and Space hides the loading screen cards.
+You can turn off each part in Settings. `Ctrl + Shift + X` hides the whole overlay and brings it back, and Space hides the loading screen cards.
 
-### Between games
+On Windows, League has to be in Borderless or Windowed for this. In Fullscreen, Peel opens on your second screen instead.
+
+### Champion pages
 
 <img src="docs/images/matchups.webp" alt="Ahri’s page, with every opponent on one line from hard to easy">
 
-- A page about every champion: builds, matchups, a clip of every ability, combos on video, win rates over ten patches, and what the pros buy.
-- Tier lists for ranked, ARAM and ARAM Mayhem, and Riot’s patch notes.
-- Every game you played, with the gold lead by minute, a map of where people died, what went well and what to work on.
+Every champion has a page with builds, matchups, ability clips, combos on video, win rates over ten patches and what the pros buy. The numbers in the picture are the real ones from patch 26.24.
 
-<sub>The champion page shows the real numbers of patch 26.24. The other pictures show made-up games and players.</sub>
+There are also tier lists for ranked, ARAM and ARAM Mayhem, and Riot’s patch notes.
 
-## What it never does
+### After the game
 
-- **Hack the game.** Riot’s terms forbid hacks, cheats and bots. Peel injects nothing into League, and never reads or changes its memory. It uses what League itself shares with other programs, and the picture on your screen.
+<img src="docs/images/report.webp" alt="The gold lead of a game by minute, and a map with kills and deaths">
+
+You get the gold lead by minute, a map of where people died, what went well and what to work on. You can open your older games too.
+
+## What Peel never does
+
+- **Hack the game.** Riot’s terms forbid hacks, cheats and bots, so Peel injects nothing into League and never reads or changes its memory. It uses what League shares with other programs, and the picture on your screen.
 - **Play for you.** Peel never presses a key or clicks anything in the game.
-- **Take your data.** We don’t collect or store any of it. Your games and settings stay on your own computer, and your name is never sent anywhere.
+- **Take your data.** Your games and settings stay on your own computer, and we don’t collect or store any of it. Your name is never sent anywhere, and the names of people you play with aren’t saved. There’s no account, and no ads or tracking.
 
-## Your data
-
-- Your settings and games are in one file on your own computer. On Windows it’s `%APPDATA%\gg.peelapp\peel.db`. The names of people you play with aren’t saved.
-- There is no account, no ads and no tracking.
+On Windows, everything Peel saves is in `%APPDATA%\gg.peelapp\peel.db`.
 
 ## Where the numbers come from
 
 | What | From |
 |---|---|
-| Win rates, counters, runes, builds, augment letters | [OP.GG](https://op.gg). Some ARAM win rates are from [Mobalytics](https://mobalytics.gg), and the Mayhem ones from [arammayhem.com](https://arammayhem.com) |
+| Win rates, counters, runes, builds, augment letters | [OP.GG](https://op.gg). The Mayhem win rates are from [arammayhem.com](https://arammayhem.com) |
 | Your draft, ranks, games and mastery | The League client on your computer |
 | Champions, items, pictures, clips and patch notes | Riot Games and [CommunityDragon](https://communitydragon.org) |
 | Pro games | [Leaguepedia](https://lol.fandom.com), CC BY-SA 3.0 |
