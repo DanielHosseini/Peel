@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The logo by itself, a little bolder and without a tile, for 32 pixels and less. Made with Hallmark v2.0.0. After a change, run scripts/icons.py. -->
+  <defs>
+    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="467.2" y1="256" x2="311.7" y2="764.7"><stop offset="0" stop-color="#123f8f"/><stop offset="0.071" stop-color="#1c58b8"/><stop offset="0.143" stop-color="#286fd6"/><stop offset="0.214" stop-color="#3682e9"/><stop offset="0.286" stop-color="#4595f6"/><stop offset="0.357" stop-color="#57a6fe"/><stop offset="0.429" stop-color="#6eb8ff"/><stop offset="0.5" stop-color="#7ac1ff"/><stop offset="0.571" stop-color="#73bbff"/><stop offset="0.643" stop-color="#62affe"/><stop offset="0.714" stop-color="#52a1fc"/><stop offset="0.786" stop-color="#4797f9"/><stop offset="0.857" stop-color="#3e8ff4"/><stop offset="0.929" stop-color="#3786ef"/><stop offset="1" stop-color="#2f7eea"/></linearGradient>
+    <linearGradient id="back" gradientUnits="userSpaceOnUse" x1="467.2" y1="256" x2="360.8" y2="604"><stop offset="0" stop-color="#ff9280"/><stop offset="0.071" stop-color="#ffa28f"/><stop offset="0.143" stop-color="#ffb29d"/><stop offset="0.214" stop-color="#ffb49f"/><stop offset="0.286" stop-color="#ffa794"/><stop offset="0.357" stop-color="#ff9383"/><stop offset="0.429" stop-color="#ff7f73"/><stop offset="0.5" stop-color="#fd6f6a"/><stop offset="0.571" stop-color="#fb6064"/><stop offset="0.643" stop-color="#f6525f"/><stop offset="0.714" stop-color="#ed4459"/><stop offset="0.786" stop-color="#db3651"/><stop offset="0.857" stop-color="#c12948"/><stop offset="0.929" stop-color="#a51e40"/><stop offset="1" stop-color="#821738"/></linearGradient>
+    <clipPath id="on-front"><path d="M232 780V430A182 182 0 0 1 467.2 256L707.2 329.3A182 182 0 0 0 472 503.4V853.4Z"/></clipPath>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="26"/></filter>
+  </defs>
+  <g transform="translate(-331.7 -358.1) scale(1.58)">
+    <path d="M232 780V430A182 182 0 0 1 467.2 256L707.2 329.3A182 182 0 0 0 472 503.4V853.4Z" fill="url(#front)"/>
+    <g clip-path="url(#on-front)"><path d="M467.2 256A182 182 0 0 1 360.8 604L600.8 677.4A182 182 0 0 0 707.2 329.3Z" transform="translate(-22 22)" filter="url(#blur)" fill="#020a1c" opacity=".7"/></g>
+    <path d="M467.2 256A182 182 0 0 1 360.8 604L600.8 677.4A182 182 0 0 0 707.2 329.3Z" fill="url(#back)"/>
+  </g>
+</svg>

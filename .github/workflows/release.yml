@@ -1,0 +1,156 @@
+# Builds the files for a release: Peel.exe for Windows and the app for Macs.
+# To start it: Actions, "Release files", "Run workflow". What comes out is a draft that nobody else sees.
+# `pnpm release` on the owner's computer then signs and publishes it. The key that every Peel trusts is never on GitHub.
+name: Release files
+run-name: Peel ${{ inputs.version || 'at its current version' }} for ${{ inputs.platform }}
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Build for
+        type: choice
+        options: [Windows and Mac, Windows, Mac]
+        default: Windows and Mac
+      version:
+        description: Version, such as 0.2.0. Empty means the one the project is at
+        type: string
+permissions: {}
+concurrency: release
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.set.outputs.version }}
+      commit: ${{ steps.set.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: set
+        run: |
+          version="$(node scripts/version.mjs "$WANTED")"
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "::error::Peel $version is out already. Start this again with a higher version."; exit 1
+          fi
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Peel $version"
+            git push origin HEAD:main
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          WANTED: ${{ inputs.version }}
+
+  windows-tests:
+    needs: version
+    if: inputs.platform != 'Mac'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps: &tests
+      - &source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - &packages
+        run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm build
+      - run: cargo test --locked
+        working-directory: src-tauri
+
+  windows:
+    needs: version
+    if: inputs.platform != 'Mac'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions: &signed
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - *source
+      - *pnpm
+      - *packages
+      - run: pnpm portable
+      # Says publicly which code and which run this file came from. `gh attestation verify Peel.exe --repo DanielHosseini/Peel` checks it.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Peel.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: Peel.exe
+          if-no-files-found: error
+
+  # Reading pictures and text the way a Mac does can only be tested here. A failure is worth a look, but doesn't stop the release.
+  mac-tests:
+    needs: version
+    if: inputs.platform != 'Windows'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps: *tests
+
+  mac:
+    needs: version
+    if: inputs.platform != 'Windows'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions: *signed
+    steps:
+      - *source
+      - *pnpm
+      - *packages
+      - run: pnpm build
+      - run: bash scripts/mac.sh --pack
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: Peel.app.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: Peel.app.tar.gz
+          if-no-files-found: error
+
+  draft:
+    needs: [version, windows-tests, windows, mac-tests, mac]
+    if: ${{ !cancelled() && !failure() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - *source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - run: |
+          # Files of the same version from other code don't belong together. Files from the same code do: Windows today, Mac tomorrow.
+          old="$(gh release view "v$VERSION" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)"
+          if [ -n "$old" ] && [ "$old" != "$COMMIT" ]; then gh release delete "v$VERSION" --yes; old=""; fi
+          if [ -z "$old" ]; then node scripts/notes.mjs "$VERSION" > notes.md; gh release create "v$VERSION" --draft --target "$COMMIT" --title "Peel $VERSION" --notes-file notes.md; fi
+          gh release upload "v$VERSION" files/* scripts/install-mac.sh --clobber
+          echo "Peel $VERSION is ready as a draft. Type \`pnpm release\` on your computer to sign and publish it." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}

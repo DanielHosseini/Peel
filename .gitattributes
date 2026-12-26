@@ -1,0 +1,3 @@
+# The same bytes everywhere, so GitHub builds what is built here.
+* text=auto eol=lf
+*.gray binary

@@ -1,0 +1,61 @@
+/* Hallmark · shape: app screen · genre: atmospheric · theme: custom (champion splash art, by request)
+ * nav: title bar · signature: two teams facing across one seam, each champion's art sliding in as it is picked; champion page: the matchup line
+ * states: offline, idle, queue, found, ban, pick, wait, locked, game · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S4 R5 V4 · weakest: P, the art carries the colour so the frame stays neutral */
+:root {
+  color-scheme: dark;
+  --bg: #0c0d10; --panel: #15171c; --raised: #1f2229; --line: #2c3039;
+  --ink: #f3f4f6; --soft: #a9afbb; --us: #5aa9ff; --them: #ff6b6b; --good: #7ee0a6; --tier-s: #ffc94d; --tier-c: #f0a068;
+  /* Kinds of damage: physical, magic and true. Not red and blue, as those are the two teams. */
+  --ad: #d97a3a; --ap: #8f7bee; --pure: #c9ced8;
+  --scrim: rgb(12 13 16 / 0.82); --clear: rgb(12 13 16 / 0); --solid: rgb(12 13 16 / 0.93);
+  --face: "Archivo Variable", system-ui, sans-serif;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px;
+  --small: 0.8125rem; --body: 0.9375rem; --title: 1.25rem; --big: 2.75rem;
+  /* Page margin: content stays 1240px wide and centred. */
+  --gutter: max(var(--s5), calc((100% - 1240px) / 2));
+  --ease: cubic-bezier(0.16, 1, 0.3, 1); --fast: 140ms; --slow: 520ms;
+}
+*, *::before, *::after { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) var(--clear); }
+html, body { margin: 0; height: 100%; overflow-x: clip; }
+body { font: 450 var(--body) / 1.4 var(--face); color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+h1, h2, p { margin: 0; }
+h1, h2 { font-weight: 650; font-stretch: 112%; letter-spacing: -0.015em; line-height: 1.1; }
+h2 { font-size: var(--title); }
+h3 { margin: 0; font-size: 1.0625rem; font-weight: 650; font-stretch: 106%; line-height: 1.2; }
+img { display: block; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; text-align: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.soft { color: var(--soft); font-size: var(--small); }
+h2 .soft { margin-left: var(--s2); font-weight: 450; font-stretch: 100%; letter-spacing: 0; }
+.num { font-variant-numeric: tabular-nums; }
+/* The name of a page, a champion or a result. */
+.big { font-size: var(--big); font-weight: 700; font-stretch: 115%; letter-spacing: -0.03em; }
+/* A quiet button. */
+.plain { height: 36px; padding: 0 var(--s4); border-radius: 8px; background: var(--raised); font-size: var(--small); font-weight: 600; white-space: nowrap; transition: background-color var(--fast); }
+.plain:hover { background: var(--line); }
+/* Grey blocks that stand in for something still loading. */
+@keyframes breathe { to { opacity: 0.45; } }
+.ghost { display: block; border-radius: 12px; background: var(--panel); animation: breathe 1.4s ease-in-out infinite alternate; }
+/* A few big numbers with what they mean below. */
+.facts { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6); margin: 0; }
+.facts div { display: flex; flex-direction: column; }
+.facts dd { margin: 0; font-size: 1.75rem; font-weight: 700; line-height: 1.1; }
+.facts dt { color: var(--soft); font-size: var(--small); }
+/* What a chart says about the place you point at. */
+.bubble { position: absolute; display: grid; gap: 2px; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--raised); font-size: var(--small); white-space: nowrap; pointer-events: none; z-index: 3; }
+.bubble strong { font-weight: 650; }
+/* Opening a champion: its picture and name slide to their new place, and the rest fades. What lies over the picture has a name of its own too (`champ-over`, `champ-bar`, `top`), or the picture would cover it on the way. */
+::view-transition { pointer-events: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
+::view-transition-group(champ-art), ::view-transition-group(champ-name) { animation-duration: 460ms; animation-timing-function: var(--ease); }
+/* Names that were on the old page come first, so without this the new darkening would lie over the name. */
+::view-transition-group(champ-over), ::view-transition-group(champ-bar) { z-index: 1; }
+::view-transition-group(champ-name) { z-index: 2; }
+::view-transition-group(top) { z-index: 3; }
+::view-transition-old(champ-art), ::view-transition-new(champ-art) { width: 100%; height: 100%; object-fit: cover; }
+::view-transition-old(champ-name), ::view-transition-new(champ-name) { width: auto; height: 100%; }
+/* The tier letters, S to D. */
+.t0 { background: var(--tier-s); } .t1 { background: var(--good); } .t2 { background: var(--soft); } .t3 { background: var(--tier-c); } .t4 { background: var(--them); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

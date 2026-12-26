@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app icon: one strip that peels off and curls into a P. Its front is your team, its back the enemies. Made with Hallmark v2.0.0. After a change, run scripts/icons.py. -->
+  <defs>
+    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="477.6" y1="248.3" x2="316.7" y2="774.3"><stop offset="0" stop-color="#123f8f"/><stop offset="0.071" stop-color="#1c58b8"/><stop offset="0.143" stop-color="#286fd6"/><stop offset="0.214" stop-color="#3682e9"/><stop offset="0.286" stop-color="#4595f6"/><stop offset="0.357" stop-color="#57a6fe"/><stop offset="0.429" stop-color="#6eb8ff"/><stop offset="0.5" stop-color="#7ac1ff"/><stop offset="0.571" stop-color="#73bbff"/><stop offset="0.643" stop-color="#62affe"/><stop offset="0.714" stop-color="#52a1fc"/><stop offset="0.786" stop-color="#4797f9"/><stop offset="0.857" stop-color="#3e8ff4"/><stop offset="0.929" stop-color="#3786ef"/><stop offset="1" stop-color="#2f7eea"/></linearGradient>
+    <linearGradient id="back" gradientUnits="userSpaceOnUse" x1="477.6" y1="248.3" x2="366.4" y2="611.7"><stop offset="0" stop-color="#ff9280"/><stop offset="0.071" stop-color="#ffa28f"/><stop offset="0.143" stop-color="#ffb29d"/><stop offset="0.214" stop-color="#ffb49f"/><stop offset="0.286" stop-color="#ffa794"/><stop offset="0.357" stop-color="#ff9383"/><stop offset="0.429" stop-color="#ff7f73"/><stop offset="0.5" stop-color="#fd6f6a"/><stop offset="0.571" stop-color="#fb6064"/><stop offset="0.643" stop-color="#f6525f"/><stop offset="0.714" stop-color="#ed4459"/><stop offset="0.786" stop-color="#db3651"/><stop offset="0.857" stop-color="#c12948"/><stop offset="0.929" stop-color="#a51e40"/><stop offset="1" stop-color="#821738"/></linearGradient>
+    <clipPath id="on-front"><path d="M232 790V430A190 190 0 0 1 477.6 248.3L693.6 314.3A190 190 0 0 0 448 496V856Z"/></clipPath>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="26"/></filter>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#272b34"/><stop offset="1" stop-color="#0f1115"/></linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="477.6" y1="248.3" x2="366.4" y2="611.7"><stop offset="0" stop-color="#ffd9cc" stop-opacity="0"/><stop offset=".35" stop-color="#ffe0d5" stop-opacity=".7"/><stop offset=".75" stop-color="#ff9c92" stop-opacity=".45"/><stop offset="1" stop-color="#ff9c92" stop-opacity="0"/></linearGradient>
+    <clipPath id="on-back"><path d="M477.6 248.3A190 190 0 0 1 366.4 611.7L582.4 677.7A190 190 0 0 0 693.6 314.3Z"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#tile)"/>
+  <rect x="3" y="3" width="1018" height="1018" rx="227" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="6"/>
+  <g transform="translate(-102.8 -123.7) scale(1.16)">
+    <path d="M232 790V430A190 190 0 0 1 477.6 248.3L693.6 314.3A190 190 0 0 0 448 496V856ZM477.6 248.3A190 190 0 0 1 366.4 611.7L582.4 677.7A190 190 0 0 0 693.6 314.3Z" transform="translate(-4 38)" filter="url(#blur)" opacity=".6"/>
+    <path d="M232 790V430A190 190 0 0 1 477.6 248.3L693.6 314.3A190 190 0 0 0 448 496V856Z" fill="url(#front)"/>
+    <g clip-path="url(#on-front)"><path d="M477.6 248.3A190 190 0 0 1 366.4 611.7L582.4 677.7A190 190 0 0 0 693.6 314.3Z" transform="translate(-22 22)" filter="url(#blur)" fill="#020a1c" opacity=".7"/></g>
+    <path d="M477.6 248.3A190 190 0 0 1 366.4 611.7L582.4 677.7A190 190 0 0 0 693.6 314.3Z" fill="url(#back)"/>
+    <path d="M477.6 248.3A190 190 0 0 1 366.4 611.7" fill="none" stroke="url(#edge)" stroke-width="11" clip-path="url(#on-back)"/>
+  </g>
+</svg>

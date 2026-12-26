@@ -1,0 +1,22 @@
+.DS_Store
+node_modules
+/build
+/.svelte-kit
+/package
+/*.exe
+/*.tar.gz
+.env
+.env.*
+!.env.example
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+# Notes for working on Peel, only on the owner's computer
+/CLAUDE.md
+/TECH.md
+/reports
+/research_notes
+/.claude
+/.hallmark
+# No longer used
+/scripts/mobalytics.mjs
+/src-tauri/data/mobalytics.json

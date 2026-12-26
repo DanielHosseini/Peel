@@ -1,0 +1,127 @@
+/* Hallmark · v2.0.0 · theme: custom · idea: "the page is one match, from champion select to the report, and ends with two sides facing each other" · vibe: "dark, sharp, champion art, two teams" · paper: the app's #0c0d10 · accent: the app's team blue and team red · face: Archivo, from the app · nav: the moments of a match, sticky · footer: legal line and two links · hero: headline and action over one wide versus picture · posture: restrained · axes: dark/grotesk-wide/cool · job: try · signature: the two teams slide in and meet at the seam · imagery: screenshots 10 · studied: no */
+/* Hallmark · pre-emit critique: P4 H5 E4 S5 R4 V4 · weakest: R, six overlay pictures; kept because each shows another part of the game */
+/* Hallmark · dismissed F15 · 64px belongs to text beside a picture, 24px to the small pictures, 40px to headline and buttons */
+/* Hallmark · dismissed 58 · the count includes the picture descriptions for screen readers and the legal line Riot asks for */
+@font-face { font-family: "Archivo"; src: url("fonts/archivo.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --bg: #0c0d10; --panel: #15171c; --raised: #1f2229; --line: #2c3039;
+  --ink: #f3f4f6; --soft: #a9afbb; --us: #5aa9ff; --them: #ff6b6b; --press: #d5d8de;
+  --face: "Archivo", system-ui, sans-serif; --code: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px; --s7: 64px; --s8: 96px; --s9: 152px;
+  --small: 0.875rem; --body: 1.0625rem; --lead: 1.25rem; --item: 1.5rem; --head: clamp(2rem, 1.2rem + 2.6vw, 3.25rem); --top: clamp(2.5rem, 1.4rem + 4.2vw, 4.5rem);
+  --gutter: max(var(--s5), calc((100% - 1240px) / 2)); --round: 12px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1); --fast: 140ms;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+html { scroll-behavior: smooth; scroll-padding-top: var(--s8); -webkit-text-size-adjust: 100%; }
+body { background: var(--bg); color: var(--ink); font: 450 var(--body) / 1.55 var(--face); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1, h2, h3 { min-width: 0; overflow-wrap: break-word; text-wrap: balance; }
+h1, h2 { font-weight: 700; font-stretch: 115%; letter-spacing: -0.03em; line-height: 1.06; }
+h1 { font-size: var(--top); max-width: 13ch; }
+h2 { font-size: var(--head); max-width: 20ch; }
+h3 { font-size: var(--item); font-weight: 650; font-stretch: 108%; letter-spacing: -0.015em; line-height: 1.2; }
+p { max-width: 52ch; color: var(--soft); text-wrap: pretty; }
+img { display: block; width: 100%; height: auto; }
+a { color: var(--ink); text-underline-offset: 0.2em; text-decoration-color: var(--soft); }
+a:hover { text-decoration-color: var(--ink); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+kbd { padding: 2px var(--s2); border-radius: 6px; background: var(--raised); color: var(--ink); font: 600 0.9em / 1 var(--face); white-space: nowrap; }
+
+.skip { position: absolute; left: var(--s4); top: var(--s4); z-index: 3; padding: var(--s2) var(--s4); background: var(--ink); color: var(--bg); transform: translateY(-200%); }
+.skip:focus { transform: none; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--s5); padding: var(--s3) var(--gutter); background: var(--bg); }
+.name { display: flex; align-items: center; gap: var(--s3); margin-right: auto; font-size: 1.25rem; font-weight: 700; font-stretch: 112%; letter-spacing: -0.02em; text-decoration: none; }
+.name img { width: 32px; height: 32px; }
+.bar ul { display: flex; gap: var(--s5); }
+.bar li a { display: block; padding: var(--s2) 0; color: var(--soft); font-size: var(--small); font-weight: 550; text-decoration: none; white-space: nowrap; }
+.bar li a:hover { color: var(--ink); }
+
+.go { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 var(--s5); border: 0; border-radius: 10px; background: var(--ink); color: var(--bg); font: 650 1rem / 1 var(--face); text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--fast), transform var(--fast) var(--ease); }
+.go:hover { background: var(--press); }
+.go:active { transform: translateY(1px); }
+.go.quiet { background: var(--raised); color: var(--ink); }
+.go.quiet:hover { background: var(--line); }
+.go:disabled { opacity: 0.55; cursor: not-allowed; }
+.go.short { min-height: 44px; padding: 0 var(--s4); font-size: var(--small); }
+
+.hero { padding: var(--s6) var(--gutter) 0; }
+.say { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s5) var(--s6); }
+.say p { margin-top: var(--s4); font-size: var(--lead); max-width: 40ch; }
+.act { display: flex; flex-wrap: wrap; gap: var(--s3); }
+/* Both teams come in from their own side and meet in the middle, as in the app. */
+.versus { position: relative; margin-top: var(--s6); overflow: clip; border-radius: var(--round); }
+.versus img { clip-path: inset(0 50% 0 0); }
+.versus img + img { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+@media (prefers-reduced-motion: no-preference) {
+  .versus img { animation: us 900ms var(--ease) backwards; }
+  .versus img + img { animation-name: them; }
+  .go:hover { transform: none; }
+}
+@keyframes us { from { transform: translateX(-9%); } }
+@keyframes them { from { transform: translateX(9%); } }
+figcaption, .note { margin-top: var(--s3); color: var(--soft); font-size: var(--small); line-height: 1.45; max-width: 60ch; }
+
+.part { padding: var(--s9) var(--gutter) 0; }
+.lead { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s5) var(--s7); align-items: end; margin-bottom: var(--s6); }
+.lead.under { margin: var(--s6) 0 0; align-items: start; }
+.shot { overflow: clip; border-radius: var(--round); background: var(--panel); outline: 1px solid var(--line); outline-offset: -1px; }
+/* Text on one side, and the picture runs off the other. */
+.beside { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: var(--s7); align-items: center; padding-right: 0; }
+.beside p { margin-top: var(--s5); }
+.beside .shot { border-radius: var(--round) 0 0 var(--round); }
+.beside.left { grid-template-columns: minmax(0, 9fr) minmax(0, 4fr); padding: var(--s9) var(--gutter) 0 0; }
+.beside.left .shot { border-radius: 0 var(--round) var(--round) 0; }
+
+.pieces { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s6) var(--s5); }
+.pieces figure { grid-column: span 2; }
+.pieces .wide { grid-column: span 4; grid-row: span 2; display: flex; flex-direction: column; }
+.pieces .wide .shot { flex: 1; }
+.pieces .wide img { height: 100%; object-fit: cover; }
+.pieces figcaption { font-size: 1rem; color: var(--ink); text-wrap: balance; }
+
+.never li { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s2) var(--s7); align-items: baseline; padding: var(--s5) 0; border-top: 1px solid var(--line); }
+.never h2 { margin-bottom: var(--s6); }
+
+.sides { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-top: var(--s6); border-radius: var(--round); overflow: clip; background: var(--panel); }
+.side { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; padding: var(--s7) var(--s7) var(--s6); border-bottom: 3px solid var(--us); }
+.side + .side { border-bottom-color: var(--them); border-left: 1px solid var(--line); }
+.side h3 { font-size: 2rem; }
+.side .go, .side .line { margin-top: var(--s2); }
+.side .go { align-self: flex-start; }
+.versus-word { position: absolute; left: 50%; top: 50%; translate: -50% -50%; padding: var(--s3) var(--s2); background: var(--panel); font-size: 2rem; font-weight: 800; font-stretch: 125%; line-height: 1; letter-spacing: -0.03em; }
+.line { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); min-width: 0; }
+.line code { display: block; width: 100%; padding: var(--s4); border-radius: 10px; background: var(--bg); color: var(--ink); font: 500 var(--small) / 1.5 var(--code); overflow-wrap: anywhere; user-select: all; }
+
+footer { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--s5) var(--s7); padding: var(--s8) var(--gutter) var(--s7); }
+footer p { font-size: var(--small); max-width: 70ch; }
+footer ul { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); align-content: start; }
+footer a { font-size: var(--small); }
+
+@media (max-width: 900px) {
+  .bar ul { display: none; }
+  .hero { padding-top: var(--s5); }
+  .say, .lead, .never li, footer { grid-template-columns: minmax(0, 1fr); }
+  .part, .beside.left { padding-top: var(--s8); }
+  .beside, .beside.left { grid-template-columns: minmax(0, 1fr); gap: var(--s5); padding-inline: 0; }
+  .beside > div:not(.shot) { padding-inline: var(--gutter); order: -1; }
+  .beside .shot, .beside.left .shot { border-radius: 0; }
+  .pieces { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pieces figure { grid-column: span 1; }
+  .pieces .wide { grid-column: 1 / -1; grid-row: auto; }
+  .sides { grid-template-columns: minmax(0, 1fr); }
+  .side { padding: var(--s6) var(--s5); }
+  .side + .side { border-left: 0; }
+  .versus-word { display: none; }
+}
+/* A phone shows the part of each picture that matters, as the whole of it would be too small to read. */
+@media (max-width: 600px) {
+  .versus img, .crop img { aspect-ratio: 1; object-fit: cover; }
+  .crop.start img { object-position: 0 0; }
+  .pieces { grid-template-columns: minmax(0, 1fr); }
+  .act .go { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
