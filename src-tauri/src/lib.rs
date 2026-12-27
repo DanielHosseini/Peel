@@ -47,6 +47,8 @@ fn get_statics() -> Option<Value> {
 async fn choose_rune(index: usize) { if let Some(e) = ENGINE.get() { e.choose_rune(index).await } }
 #[tauri::command]
 async fn choose_way(champ: i64, name: String) { if let Some(e) = ENGINE.get() { e.choose_way(champ, &name).await } }
+#[tauri::command]
+async fn choose_spells(champ: i64) { if let Some(e) = ENGINE.get() { e.choose_spells(champ).await } }
 /// You clicked a champion in ARAM or among the suggested picks.
 #[tauri::command]
 async fn take_champion(champ: i64) -> Result<(), String> { engine()?.take(champ).await }
@@ -166,7 +168,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|_, _, ev| {
             if ev.state() == ShortcutState::Pressed { if let Some(e) = ENGINE.get() { e.press(); } }
         }).build())
-        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, choose_way, take_champion, go_borderless, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
+        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, choose_way, choose_spells, take_champion, go_borderless, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
         .on_window_event(|w, ev| if let tauri::WindowEvent::CloseRequested { api, .. } = ev { api.prevent_close(); if w.label() == "main" && !settings().close_to_tray { quit(w.app_handle()); return; } let _ = w.hide(); #[cfg(windows)] if let Ok(h) = w.hwnd() { vision::hide(h.0 as _); } })
         .setup(move |app| {
             #[cfg(target_os = "macos")]

@@ -1264,6 +1264,19 @@ fn your_own_spell_choice_wins() {
     assert_eq!((h.step([14, 4], [12, 4], 0.0), h.yours, h.late), (None, true, true));
     let h = SpellHand::join(true, Some([11, 4]));
     assert_eq!((h.yours, h.late), (true, false));
+    // You click Peel's own: from then on they aren't yours any more, whatever was there and however late it came.
+    let mut h = SpellHand::join(false, None);
+    h.step([14, 4], [12, 4], 0.0);
+    h.ask([14, 4]);
+    assert_eq!((h.step([14, 4], [12, 4], 1.0), h.yours, h.late), (Some([12, 4]), false, false));
+    h.ask([12, 4]);
+    assert_eq!((h.step([14, 4], [12, 4], 2.0), h.yours), (None, false), "a second click, while League still shows the old ones");
+    assert_eq!((h.step([12, 4], [12, 4], 3.0), h.step([3, 4], [12, 4], 9.0), h.yours), (None, None, true), "yours again");
+    let mut h = SpellHand::default();
+    for _ in 0..3 { h.step([14, 4], [12, 4], 0.0); h.refuse(); }
+    assert_eq!(h.step([14, 4], [12, 4], 1.0), None, "League refused often enough");
+    h.ask([14, 4]);
+    assert_eq!(h.step([14, 4], [12, 4], 2.0), Some([12, 4]), "but a click tries again");
     // Setting them was turned off. What you do meanwhile still counts once it is on again.
     let mut h = SpellHand::default();
     h.watch([0, 0]); h.watch([14, 4]); h.watch([14, 4]);
@@ -1994,6 +2007,15 @@ fn a_champion_page_says_where_and_how_it_is_played() {
     assert_eq!(spots.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["MIDDLE", "TOP", "aram", "mayhem"], "most played lane first");
     assert_eq!((spots[0].place, spots[0].of, spots[0].grade, spots[1].grade), (2, 2, 'S', 'C'));
     assert!(sheet::spots(9999, &tiers, &HashMap::new()).is_empty(), "a brand new champion has no numbers, and none are made up");
+    // In champion select it's your lane that counts. The build has all lanes together, so only ARAM goes by it.
+    let (all, known) = (Build { games: 186_509, rate: 0.52, rank: 12, ..Default::default() }, HashMap::from([names(103, "Ahri"), names(1, "Annie")]));
+    let at = |spot: &str| { let x = sheet::standing(103, spot, &all, &tiers, &known); (x.rate, x.games, x.place, x.of) };
+    let mid = spots.iter().find(|x| x.id == "MIDDLE").unwrap();
+    assert_eq!(at("MIDDLE"), (mid.rate, mid.games, mid.place, mid.of));
+    assert_eq!((at("JUNGLE"), at("")), ((0.0, 0, 0, 0), (0.52, 186_509, 12, 2)), "too rare there, and ARAM");
+    let letter = |spot: &str| sheet::standing(103, spot, &all, &tiers, &known).grade;
+    assert_eq!((letter("MIDDLE"), letter("JUNGLE"), letter("")), (' ', ' ', ' '));
+    assert!("SABCD".contains(letter("mayhem")) && at("mayhem").1 == 0, "only Mayhem has a letter, and nobody says how many games");
     let ahri = Champ { tags: vec!["Mage".into(), "Assassin".into()], range: 550.0, ..Default::default() };
     assert_eq!((sheet::line(&ahri, "AP").as_str(), sheet::line(&ahri, "").as_str(), sheet::line(&Champ::default(), "").as_str()), ("A ranged mage and assassin. Deals mostly magic damage.", "A ranged mage and assassin.", ""));
 }

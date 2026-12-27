@@ -47,7 +47,7 @@ pub struct Select {
     /// They are pages in League's shop: empty, saved, or a sentence saying what went wrong.
     pub shop: String,
     /// Your summoner spells, and who chose them: set, yours, or a sentence saying what went wrong.
-    pub spells: [i64; 2], pub spell_state: String, /** for a moment after Peel switched them */ pub spell_note: Option<SpellNote>,
+    pub spells: [i64; 2], pub spell_state: String, /** for a moment after Peel switched them */ pub spell_note: Option<SpellNote>, /** the two Peel would take, on your keys, for the button that puts them in League */ pub best_spells: Option<[i64; 2]>,
     /// The enemy in your lane, and one line on how to play it.
     pub foe: i64, pub tip: String,
     /// For the champion you have or are considering.
@@ -84,7 +84,7 @@ impl Put { fn fits(&self, s: &Select) -> bool { self.champ == s.champ && self.ru
 pub struct Row { pub champ: i64, pub gold: i64, pub level: i64, pub kda: [i64; 3], pub me: bool, pub dead: bool }
 /// The champion you have or are considering: how it does, how you do on it, how it fits your team.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
-pub struct About { pub champ: i64, /** in the Mayhem list, or ' ' */ pub grade: char, pub rate: f64, pub games: i64, pub rank: i64, pub of: usize, pub styles: Vec<opgg::Style>, pub mine: Option<Record>, pub points: i64, pub fit: Vec<String> }
+pub struct About { pub champ: i64, /** in the Mayhem list, or ' ' */ pub grade: char, /** 0 when it's too rare in your lane for any numbers */ pub rate: f64, pub games: i64, pub rank: i64, pub of: usize, pub styles: Vec<opgg::Style>, pub mine: Option<Record>, pub points: i64, pub fit: Vec<String> }
 /// What is left to show when the game is over.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct After { pub won: Option<bool>, pub champ: i64, pub kda: [i64; 3], pub gold: i64, /** compared with your lane opponent */ pub foe: i64, pub lead: i64, /** everything about the game, a moment later */ pub report: Option<Report> }
@@ -855,9 +855,10 @@ impl<R: Runtime> Engine<R> {
             sel.combos = advise::combos(&b.combos);
             sel.skills = advise::skill_plan(mind, &b.skills);
             let team: Vec<&Champ> = d.allies.iter().filter(|x| !x.me && x.champ > 0).filter_map(|x| s.champs.get(&x.champ)).collect();
-            let list = if mode == "mayhem" { advise::copied("mayhem", &s.champs).champs } else { vec![] };
-            let (grade, rate, games, rank) = list.iter().position(|p| p.champ == mind).map_or((' ', b.rate, b.games, b.rank), |i| (list[i].grade, list[i].rate, list[i].games, i as i64 + 1));
-            sel.about = Some(About { champ: mind, grade, rate, games, rank, of: s.champs.len(), styles: b.styles, mine: own(mind), points: self.book.read().unwrap().me().and_then(|m| m.points.get(&mind).copied()).unwrap_or(0), fit: advise::team_fit(c, &team, mode == "rift") });
+            // Asked for again if it failed before, or the numbers of your lane would stay away.
+            if !aram { soon.push(Want::Tiers); }
+            let x = sheet::standing(mind, if mode == "mayhem" { &mode } else { &role }, &b, &tiers, &s.champs);
+            sel.about = Some(About { champ: mind, grade: x.grade, rate: x.rate, games: x.games, rank: x.place as i64, of: x.of, styles: b.styles, mine: own(mind), points: self.book.read().unwrap().me().and_then(|m| m.points.get(&mind).copied()).unwrap_or(0), fit: advise::team_fit(c, &team, mode == "rift") });
         }
         if mode == "mayhem" { if let Some(c) = s.champs.get(&champ) { need.push(Want::Cards(champ)); sel.augments = advise::tier_list(c, &self.cards(champ)); } }
         sel.waiting = need.iter().any(|w| st.waiting(w));
@@ -865,17 +866,22 @@ impl<R: Runtime> Engine<R> {
         need.extend(soon);
         self.want(need);
         sel.spells = d.my_spells;
+        // Also with the setting off or when they are yours, as a click puts them in anyway.
+        let two = if quiet { None } else { self.usual_spells(&d, &mode, aram, &role) };
+        sel.best_spells = two.filter(|_| champ > 0 && (aram || !role.is_empty()) && advise::changeable(d.my_spells)).map(|t| self.on_my_keys(t, d.my_spells));
         // Saved in the meantime? Then keep that, not what was known when this started.
         self.update(|s| if s.phase == "select" || s.phase == "loading" {
             if let Some(o) = &s.select {
                 (sel.spell_state, sel.spell_note) = (o.spell_state.clone(), o.spell_note.clone());
+                // That was about the two from before.
+                if sel.spell_state == "set" && sel.best_spells != o.best_spells { sel.spell_state.clear(); }
                 if o.champ == champ { sel.shop = o.shop.clone(); if sel.page().is_some() && sel.page() == o.page() && sel.rune_state != "yours" { sel.rune_state = o.rune_state.clone(); } }
             }
             s.select = Some(sel)
         });
         if !quiet && *self.told.lock().unwrap() == "select" {
-            match self.usual_spells(&d, &mode, aram, &role) {
-                Some(two) => self.save_spells(two).await,
+            match two.filter(|_| self.settings.read().unwrap().spells) {
+                Some(two) => self.save_spells(two, false).await,
                 // Turned off, or nothing to set yet: only remember whether you change them, so that your choice is left alone later.
                 None => {
                     let mut hand = self.spells.lock().await;
@@ -907,7 +913,7 @@ impl<R: Runtime> Engine<R> {
     fn usual_spells(&self, d: &lcu::Draft, mode: &str, aram: bool, role: &str) -> Option<[i64; 2]> {
         let (champ, given) = (d.my_champ.max(0), !d.my_role.is_empty());
         // Until League says which mode this is, the last game's could still be there. And in Swiftplay you chose them before the queue.
-        if !self.settings.read().unwrap().spells || self.kind.lock().unwrap().is_none() || d.skipped || !given && champ == 0 { return None; }
+        if self.kind.lock().unwrap().is_none() || d.skipped || !given && champ == 0 { return None; }
         // Nothing is known about a mode like URF, so there only what League offers.
         let may = self.offered.lock().unwrap().clone();
         if mode == "other" && may.is_none() { return None; }
@@ -921,25 +927,24 @@ impl<R: Runtime> Engine<R> {
         // Nobody goes jungle in URF just because their champion usually does.
         advise::spells(aram, if given || mode == "rift" { role } else { "" }, &usual, may.as_ref())
     }
-    async fn save_spells(self: &Arc<Self>, two: [i64; 2]) {
+    fn on_my_keys(&self, two: [i64; 2], now: [i64; 2]) -> [i64; 2] { advise::on_keys(two, now, advise::flash_key(&self.history.read().unwrap().1), advise::flash_side(&self.settings.read().unwrap().flash)) }
+    /// `asked` when you clicked them in the app. Then they replace whatever you have, and from there on Peel looks after them as if it had set them itself.
+    async fn save_spells(self: &Arc<Self>, two: [i64; 2], asked: bool) {
         let mut hand = self.spells.lock().await;
         let Some(mut now) = self.draft.lock().unwrap().as_ref().map(|d| d.my_spells) else { return };
         let Some(c) = self.client.read().unwrap().clone() else { return };
         let at = || now_ms() as f64 / 1000.0;
-        let want = |now| advise::on_keys(two, now, advise::flash_key(&self.history.read().unwrap().1), advise::flash_side(&self.settings.read().unwrap().flash));
-        // What League last told can be older than your last click, so it is asked again right before writing. Without an answer nothing is written.
-        if hand.clone().step(now, want(now), at()).is_some() {
-            hand.look(now);
-            let Some(v) = c.get(lcu::SESSION).await else { return };
-            now = lcu::parse_draft(&v).my_spells;
-        }
+        // What League last told can be older than your last click, so it is asked again right before writing. Without an answer nothing is written, unless you asked for it.
+        let write = hand.clone().step(now, self.on_my_keys(two, now), at()).is_some();
+        if write { hand.look(now); }
+        if write || asked { match c.get(lcu::SESSION).await { Some(v) => now = lcu::parse_draft(&v).my_spells, None if !asked => return, None => {} } }
         // Both settings are read now, as you can change them at any moment.
-        if !self.settings.read().unwrap().spells { return; }
-        let want = want(now);
+        if asked { hand.ask(now); self.own("spells", false); } else if !self.settings.read().unwrap().spells { return; }
+        let want = self.on_my_keys(two, now);
         let todo = hand.step(now, want, at());
         let said = match (todo, hand.yours) {
             (_, true) => if hand.late { "joined" } else { "yours" }.into(),
-            (None, _) => if now == want { "set".into() } else { return },
+            (None, _) => if now == want { if asked { self.own("set", json!(now)); } "set".into() } else { return },
             (Some(two), _) => match c.put_spells(two).await { Ok(()) => { hand.took(at()); self.own("set", json!(two)); "set".into() } Err(e) => { hand.refuse(); e } },
         };
         self.say_spells(&mut hand, now, Some(said));
@@ -1123,6 +1128,16 @@ impl<R: Runtime> Engine<R> {
         self.built.lock().unwrap().insert(champ, way);
         drop(one);
         self.compose().await;
+    }
+
+    /// You clicked Peel's summoner spells, so they go in, also when Peel came too late to set them or you had picked others.
+    /// By champion, as another one may have come by the time the click is here.
+    pub async fn choose_spells(self: &Arc<Self>, champ: i64) {
+        let mut two = None;
+        self.update(|s| if let Some(x) = s.select.as_mut().filter(|x| x.champ == champ) {
+            if s.phase != "select" { x.spell_state = "Champion select is over, so your spells stay as they are".into(); } else { two = x.best_spells; }
+        });
+        if let Some(two) = two { self.save_spells(two, true).await; }
     }
 
     // ---- After the game ----

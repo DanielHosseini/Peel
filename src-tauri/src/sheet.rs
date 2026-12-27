@@ -23,6 +23,16 @@ pub struct Sheet {
     pub trend: Vec<Patch>, pub lengths: Vec<(i64, i64, f64)>, pub augments: Vec<AugmentTip>, /** an answer is still on its way */ pub waiting: bool, /** there is no answer about the lane, and that is not because it is rare */ pub failed: bool,
 }
 
+/// How a champion does where you are about to play it. `at` is your lane, "mayhem", or "" in ARAM, and only Mayhem has a letter.
+/// On the Rift the build has the numbers of all lanes together, so it's the tier list that counts there, and a champion too rare for it gets none.
+pub fn standing(champ: i64, at: &str, b: &Build, tiers: &Tiers, champs: &HashMap<i64, Champ>) -> Spot {
+    let none = Spot { grade: ' ', ..Default::default() };
+    match spots(champ, tiers, champs).into_iter().find(|x| x.id == at) {
+        Some(x) => Spot { grade: if at == "mayhem" { x.grade } else { ' ' }, ..x },
+        None if LANES.iter().any(|l| l.0 == at) => none,
+        None => Spot { rate: b.rate, games: b.games, place: b.rank as usize, of: champs.len(), ..none },
+    }
+}
 pub fn spots(champ: i64, tiers: &Tiers, champs: &HashMap<i64, Champ>) -> Vec<Spot> {
     let find = |id: &str, list: &[Placed]| list.iter().position(|p| p.champ == champ).map(|i| { let p = &list[i]; Spot { id: id.into(), grade: p.grade, rate: p.rate, games: p.games, picked: p.picked, banned: p.banned, place: i + 1, of: list.len() } });
     let all = advise::placed(tiers);

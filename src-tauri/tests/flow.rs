@@ -12,7 +12,7 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, sy
 macro_rules! parts { ($($name:ident => $part:ident),*) => { $(#[test] fn $name() { alone(stringify!($part), &empty(stringify!($part)), false); let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("peel-{}-{}", stringify!($part), std::process::id()))); })* } }
 parts!(a_lost_connection_keeps_what_you_changed_and_a_dodge_does_not => reconnect, a_refused_page_is_not_your_change => refused, a_slow_client_is_not_your_change => slow, every_rune_page_is_in_leagues_own_menu => menu, few_rune_pages_hold_the_best_one => room, a_rune_page_you_edit_is_yours => edited, a_refusal_is_shown_once => once, a_page_you_pick_while_ours_are_written_stays => grab,
     classic_writes_nothing => classic, an_empty_list_is_asked_for_twice => sets, the_client_knows_the_patch => patch, a_banned_champion_makes_room_for_the_next => bans, flash_starts_on_the_key_you_play_it_on => flash, mayhem_ranks_by_its_own_list => mayhem, the_graphs_join_the_result => after, another_account_is_not_compared_with_the_last => accounts, a_new_level_shows_at_once => level, the_overlay_stays_hidden_for_one_game => hidden, everyone_is_looked_up_in_every_mode => modes, every_mode_gets_its_spells => spells, your_spells_are_never_overwritten => hands, a_click_takes_the_champion => take,
-    boots_make_room_for_another_item => shoes, the_build_you_pick_goes_on_top => way, the_matchup_picks_the_build => matchup, shop_pages_stand_above_those_of_others => shelf, a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away, a_rune_page_picked_before_the_champion_is_yours => early, runes_chosen_before_the_queue_stay => swift, a_slow_list_of_spells_is_asked_for_again => late_list);
+    boots_make_room_for_another_item => shoes, the_build_you_pick_goes_on_top => way, the_matchup_picks_the_build => matchup, shop_pages_stand_above_those_of_others => shelf, a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away, a_click_puts_our_spells_in_anyway => press, the_numbers_are_those_of_your_lane => numbers, a_rune_page_picked_before_the_champion_is_yours => early, runes_chosen_before_the_queue_stay => swift, a_slow_list_of_spells_is_asked_for_again => late_list);
 // Only Windows asks League for its window mode. On a Mac the overlay lies over the game in every one.
 #[cfg(windows)]
 parts!(borderless_changes_nothing_else => borderless);
@@ -98,7 +98,7 @@ impl World {
                 if !self.asleep { self.bench[at] = std::mem::replace(&mut self.champ, champ); }
                 json!({})
             }
-            ("PATCH", "/lol-champ-select/v1/session/my-selection") => { self.spells = [body["spell1Id"].as_i64()?, body["spell2Id"].as_i64()?]; json!({}) }
+            ("PATCH", "/lol-champ-select/v1/session/my-selection") if !self.refuse => { self.spells = [body["spell1Id"].as_i64()?, body["spell2Id"].as_i64()?]; json!({}) }
             ("GET", "/lol-item-sets/v1/item-sets/9/sets") => if self.blank > 0 { self.blank -= 1; json!({ "itemSets": [] }) } else { self.sets.clone() },
             ("PUT", _) => { self.sets = body; json!({}) }
             _ => return None,
@@ -172,7 +172,7 @@ async fn engine(c: &Client) -> (tauri::App<MockRuntime>, Arc<Engine<MockRuntime>
 async fn engine_with(c: &Client, items: &[(&str, &[i64])]) -> (tauri::App<MockRuntime>, Arc<Engine<MockRuntime>>) {
     let page = |p: [i64; 9], games: i64, wins: i64| json!({ "page": { "primary": p[0] / 100 * 100, "sub": 8200, "perks": p }, "games": games, "wins": wins });
     let build = json!({ "Build": { "games": 9000, "rate": 0.52, "runes": page(USUAL, 9000, 4700), "items": [1, 2, 3, 4, 5, 6], "used": {}, "skills": "QEWQQRQEQEREEWW", "spells": [4, 14] } });
-    let tiers: serde_json::Map<_, _> = opgg::LANES.iter().enumerate().map(|(i, l)| (l.0.into(), json!([{ "champ": if i == 4 { 89 } else { 300 + i }, "games": 900, "wins": 450, "role": 1.0 }]))).collect();
+    let tiers: serde_json::Map<_, _> = opgg::LANES.iter().enumerate().map(|(i, l)| (l.0.into(), json!([{ "champ": if i == 4 { 89 } else { 300 + i }, "games": 900, "wins": 450, "role": 1.0, "tier": 2 }]))).collect();
     let kept = [("tiers", json!({ "Tiers": tiers })), ("b0UTILITY53", build.clone()), ("b0UTILITY89", { let mut b = build.clone(); b["Build"]["runes"] = page(LEONA, 9000, 4700); b }), ("b153", { let mut b = build; b["Build"]["spells"] = json!([4, 3]); b }), ("lUTILITY53v89", json!({ "Lane": { "counters": [], "runes": [page(LANE, 5000, 3000)], "used": {}, "tip": "" } }))];
     let kept: Vec<_> = kept.into_iter().map(|(k, mut d)| { if let Some(i) = items.iter().find(|i| i.0 == k) { if k.starts_with('l') { d["Lane"]["games"] = json!(300); d["Lane"]["used"] = i.1.iter().map(|i| (i.to_string(), json!(0.6))).collect::<serde_json::Map<_, _>>().into(); } else { d["Build"]["items"] = json!(i.1); } } (k.into(), json!({ "at": now_ms(), "data": d }).to_string()) }).chain([(String::new(), json!({ "patch": "16.24", "since": now_ms() }).to_string())]).collect();
     assert!(store().put_all(opgg::KIND, &kept, true));
@@ -337,6 +337,85 @@ async fn away() {
     until(&e, &c, "the next champion", |s, _| s.select.as_ref().is_some_and(|x| x.champ == 89)).await;
     nap(1000).await;
     assert_eq!((wrote(&c), c.look(|w| w.spells)), (n, [4, 3]));
+}
+
+/// Peel came too late, or you picked others, or setting them is off: a click on Peel's own puts them in all the same.
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn press() {
+    let c = Client::open().await;
+    c.now(|w| { w.phase = "ChampSelect"; w.champ = 53; w.spells = [6, 3]; });
+    let (_app, e) = engine(&c).await;
+    let best = |s: &State| s.select.as_ref().and_then(|x| x.best_spells);
+    until(&e, &c, "left alone, with ours beside them", |s, _| joined(s) && best(s) == Some([14, 4])).await;
+    e.choose_spells(89).await;
+    assert_eq!(wrote(&c), 0, "that was for another champion");
+    e.choose_spells(53).await;
+    until(&e, &c, "clicked", |s, w| state(s) == "set" && w.spells == [14, 4]).await;
+    // From here on they are Peel's again, so it may move Flash.
+    c.now(|_| {});
+    until(&e, &c, "shown by League", |s, _| note(s).is_some()).await;
+    set(&e, |s| s.flash = "left".into());
+    until(&e, &c, "looked after again", |_, w| w.spells == [4, 14]).await;
+    c.now(|_| {});
+    // You pick others, and then want ours after all. Kept too, or they would be yours again after a restart.
+    let yours = |s: &State, _: &World| state(s) == "yours" && best(s) == Some([4, 14]);
+    c.now(|w| w.spells = [6, 3]);
+    until(&e, &c, "yours", yours).await;
+    assert_eq!(store().get::<Value>("draft", "").unwrap()["spells"], true);
+    e.choose_spells(53).await;
+    until(&e, &c, "clicked again", |s, w| state(s) == "set" && w.spells == [4, 14]).await;
+    assert_eq!(store().get::<Value>("draft", "").unwrap()["spells"], false);
+    c.now(|_| {});
+    // Clicking what is there already counts too, or it would be yours again after a restart.
+    c.now(|w| w.spells = [6, 3]);
+    until(&e, &c, "yours once more", yours).await;
+    c.now(|w| w.spells = [4, 14]);
+    until(&e, &c, "the very same ones, but yours", |s, _| state(s) == "yours" && s.select.as_ref().unwrap().spells == [4, 14]).await;
+    let n = wrote(&c);
+    e.choose_spells(53).await;
+    until(&e, &c, "ours without a change", |s, _| state(s) == "set").await;
+    let kept = store().get::<Value>("draft", "").unwrap();
+    assert_eq!((wrote(&c), &kept["spells"], &kept["set"]), (n, &json!(false), &json!([4, 14])));
+    // Peel may not set them by itself, but you can.
+    set(&e, |s| s.spells = false);
+    c.now(|w| w.spells = [6, 3]);
+    until(&e, &c, "yours with the setting off", yours).await;
+    e.choose_spells(53).await;
+    until(&e, &c, "clicked with the setting off", |s, w| state(s) == "set" && w.spells == [4, 14]).await;
+    c.now(|_| {});
+    until(&e, &c, "shown by League, with the note", |s, _| note(s).is_some()).await;
+    // League says no, and you hear about it.
+    c.now(|w| { w.spells = [6, 3]; w.refuse = true; });
+    until(&e, &c, "yours before the refusal", yours).await;
+    e.choose_spells(53).await;
+    until(&e, &c, "refused", |s, w| state(s).starts_with("League didn’t accept") && w.spells == [6, 3]).await;
+    c.now(|w| w.refuse = false);
+    // League filled one in itself, so there is nothing to choose.
+    c.now(|w| w.spells = [4, 55]);
+    until(&e, &c, "nothing to click", |s, _| s.select.is_some() && best(s).is_none()).await;
+    c.now(|w| w.spells = [6, 3]);
+    until(&e, &c, "there again", |s, _| best(s).is_some()).await;
+    let n = wrote(&c);
+    c.now(|w| w.phase = "GameStart");
+    until(&e, &c, "loading", |s, _| s.phase == "loading").await;
+    e.choose_spells(53).await;
+    assert!(wrote(&c) == n && state(&e.state.lock().unwrap()).starts_with("Champion select is over"));
+}
+
+/// The build comes with the numbers of all lanes together. In the tier list Leona is in yours, and Blitzcrank isn't.
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn numbers() {
+    let c = Client::open().await;
+    let (_app, e) = engine(&c).await;
+    let about = |s: &State| s.select.as_ref().and_then(|x| x.about.as_ref()).map(|a| (a.champ, a.rate, a.games, a.rank, a.of));
+    c.now(|w| { w.phase = "ChampSelect"; w.champ = 89; });
+    until(&e, &c, "Leona in your lane", |s, _| about(s) == Some((89, 0.5, 900, 1, 1))).await;
+    c.now(|w| w.champ = 53);
+    until(&e, &c, "too rare there for a number", |s, _| about(s) == Some((53, 0.0, 0, 0, 0))).await;
+    c.now(|w| w.phase = "Lobby");
+    until(&e, &c, "left", |s, _| s.phase == "idle" && s.select.is_none()).await;
+    c.now(|w| { (w.queue, w.kind, w.role) = (450, "ARAM", ""); w.id += 1; w.phase = "ChampSelect"; });
+    until(&e, &c, "ARAM has no lanes", |s, _| about(s).is_some_and(|a| (a.0, a.1, a.2) == (53, 0.52, 9000))).await;
 }
 
 /// You hear of every switch, and what you chose yourself is never overwritten.

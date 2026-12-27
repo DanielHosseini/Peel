@@ -462,6 +462,8 @@ pub const FLASH: i64 = 4;
 const SMITE: i64 = 11;
 /// The spells you can choose yourself. Some modes fill in others, such as the ones for Ultimate Spellbook.
 const CHOICE: [i64; 11] = [1, 3, FLASH, 6, 7, SMITE, 12, 13, 14, 21, 32];
+/// Both are spells you can choose, and League has shown them already.
+pub fn changeable(now: [i64; 2]) -> bool { now.iter().all(|s| CHOICE.contains(s)) }
 /// The two summoner spells for a champion: what most players take, or else what the lane or ARAM usually takes, or else Flash and Ignite.
 /// Smite goes to the jungle and nowhere else, whatever the numbers say. `may` is what League offers in this mode, and nothing else is taken:
 /// ARAM numbers have Exhaust in them, which Mayhem doesn't have.
@@ -495,6 +497,8 @@ pub struct SpellHand { seen: Option<[i64; 2]>, set: Option<([i64; 2], f64)>, /**
 impl SpellHand {
     /// For a champion select that was already running. What Peel set there before a restart is still its own, and anything else may be your choice.
     pub fn join(yours: bool, set: Option<[i64; 2]>) -> Self { Self { yours: yours || set.is_none(), late: !yours && set.is_none(), seen: set, set: set.map(|s| (s, 0.0)), ..Default::default() } }
+    /// You clicked Peel's own in the app, so what is there now is no longer your choice. When it's what Peel has just set, there is nothing to forget.
+    pub fn ask(&mut self, now: [i64; 2]) { if self.yours || self.set.is_none_or(|s| s.0 != now) { *self = Self::default(); } }
     /// What League showed first, before anything else is asked. Zeros mean that it isn't ready yet.
     pub fn look(&mut self, now: [i64; 2]) { if !now.contains(&0) { self.seen.get_or_insert(now); } }
     /// League took them just now, and from here on it may be a moment behind. The answer itself can take long too.
@@ -509,7 +513,7 @@ impl SpellHand {
     }
     /// What to set now, if anything. `now` is what League shows, `at` the time in seconds.
     pub fn step(&mut self, now: [i64; 2], want: [i64; 2], at: f64) -> Option<[i64; 2]> {
-        if self.yours || self.refused >= 3 || !now.iter().all(|s| CHOICE.contains(s)) { return None; }
+        if self.yours || self.refused >= 3 || !changeable(now) { return None; }
         let before = *self.seen.get_or_insert(now);
         match self.set {
             // League can show the old spells for a moment after a change. Once it has shown ours, the old ones are your doing.

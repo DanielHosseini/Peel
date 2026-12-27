@@ -107,6 +107,18 @@
     return [a.won === null ? "Good game" : a.won ? "Victory" : "Defeat", `${a.kda.join(" / ")} on ${peel.name(a.champ)}${lane}.`];
   }
   const runeNote = $derived(!sel ? "" : ({ saved: "Set in League", saving: "Setting in League", off: "Pick one to set it in League", yours: "Your own page is active, so it stays", nothing: "" } as Record<string, string>)[sel.runeState] ?? sel.runeState);
+  /** League has Peel's two spells, or shows them in a moment. */
+  const spellsOn = $derived(!!sel?.bestSpells && (sel.bestSpells.every((s, i) => s === sel.spells[i]) || sel.spellState === "set"));
+  /** What you have instead of them, or what went wrong. */
+  const spellsNote = $derived.by(() => {
+    if (!sel) return "";
+    const { spells: now, bestSpells: best, spellState: how } = sel;
+    if (!["", "set", "yours", "joined"].includes(how)) return how;
+    if (spellsOn) return "";
+    if (best && best[0] === now[1] && best[1] === now[0]) return "You have Flash on the other key";
+    const have = `You have ${now.map((s) => spellNames[s]?.[0]).join(" and ")}`;
+    return best && how === "joined" && peel.settings.spells ? `Peel was opened too late to set these. ${have}.` : have;
+  });
   /** Why this build is on top in League's shop, or what went wrong there. */
   const wayNote = $derived(!sel ? "" : sel.shop !== "saved" ? sel.shop || sel.wayWhy : !sel.ways.length ? "" : !sel.wayWhy ? "You picked this one, so it’s first in your shop"
     : sel.ways.length > 1 ? `${sel.wayWhy}, so it’s first in your shop` : `${sel.wayWhy} is in your shop`);
@@ -226,8 +238,14 @@
                 </div>
                 {/if}
                 {#if sel.spells.every((s) => spellNames[s])}<div>
-                  <h2>Spells <span class="soft" role="status" title={sel.spellState === "joined" ? "Peel can’t tell whether you picked these, so it leaves them alone." : undefined}>{({ set: "Set", yours: "Yours", joined: "Unchanged" } as Record<string, string>)[sel.spellState] ?? sel.spellState}</span></h2>
-                  <ul class="build">{#each sel.spells as s (s)}<li><img src={peel.spellIcon(s)} alt={spellNames[s][0]} title={spellNames[s][0]} width="48" height="48" /></li>{/each}</ul>
+                  <h2>Spells</h2>
+                  {#if sel.bestSpells}
+                  <button class="two" class:on={spellsOn} onclick={() => call("choose_spells", { champ: sel.champ })}>
+                    {#each sel.bestSpells as s (s)}<img src={peel.spellIcon(s)} alt={spellNames[s][0]} title={spellNames[s][0]} width="40" height="40" />{/each}
+                    <strong>{spellsOn ? "In use" : "Use these"}</strong>
+                  </button>
+                  {:else}<ul class="build">{#each sel.spells as s (s)}<li><img src={peel.spellIcon(s)} alt={spellNames[s][0]} title={spellNames[s][0]} width="48" height="48" /></li>{/each}</ul>{/if}
+                  <p class="soft have" role="status">{spellsNote}</p>
                 </div>{/if}
                 <div>
                   <h2>Build <span class="soft" role="status">{wayNote}</span></h2>
@@ -319,7 +337,7 @@
   .spawns li { display: flex; align-items: center; gap: var(--s2); }
   .sums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s6); margin-bottom: var(--s2); }
   .pair { display: flex; flex-wrap: wrap; gap: var(--s4) var(--s6); align-items: start; }
-  /* The runes keep room for their names, also when League refuses something and a whole sentence stands beside the other two. */
+  /* The runes keep room for their names, also when a whole sentence stands beside the build. */
   .split { margin-top: var(--s2); display: grid; grid-template-columns: minmax(430px, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: var(--s5); }
   .split > div { display: grid; gap: var(--s3); align-content: start; }
   /* A long reason goes on in a second line and doesn't take the room from the runes. */
@@ -329,10 +347,10 @@
   .tip strong { color: var(--ink); }
   .ghosts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
   .runes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
-  .runes button { display: flex; gap: var(--s2); align-items: center; padding: var(--s3); border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--clear); transition: background-color var(--fast), box-shadow var(--fast), transform var(--fast); }
-  .runes button:hover { background: var(--raised); }
-  .runes button:active { transform: scale(0.98); }
-  .runes .on { background: var(--raised); box-shadow: inset 0 0 0 2px var(--us); }
+  .runes button, .two { display: flex; gap: var(--s2); align-items: center; padding: var(--s3); border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--clear); transition: background-color var(--fast), box-shadow var(--fast), transform var(--fast); }
+  .runes button:hover, .two:hover { background: var(--raised); }
+  .runes button:active, .two:active { transform: scale(0.98); }
+  .runes .on, .two.on { background: var(--raised); box-shadow: inset 0 0 0 2px var(--us); }
   .runes button > span, .buys div { display: grid; min-width: 0; }
   .ways { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .ways button { padding: 6px var(--s3); border-radius: 10px; background: var(--panel); font-weight: 650; box-shadow: inset 0 0 0 1px var(--clear); transition: background-color var(--fast), box-shadow var(--fast), transform var(--fast); }
@@ -343,8 +361,14 @@
   .build, .buys { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; }
   .made { display: grid; gap: var(--s3); }
   /* The builds get a row of their own, which leaves room for the names of the runes. */
-  @media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row; } .split > div:last-child { grid-column: 1 / -1; max-width: none; } .made { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); } }
-  .build img, .buys img { border-radius: 8px; }
+  @media (max-width: 1240px) { .split { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row; } .split > div:last-child { grid-column: 1 / -1; max-width: none; } .made { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); } }
+  .two { justify-self: start; }
+  .two strong { min-width: 4.6em; }
+  /* Goes on in a new line under the button and takes no room from the runes. */
+  .have { width: 0; min-width: 100%; }
+  /* Without a gap, but still there: a screen reader only tells what changes in something it already knows. */
+  .have:empty { margin-top: calc(-1 * var(--s3)); }
+  .build img, .buys img, .two img { border-radius: 8px; }
   .buys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
   .buys li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: var(--s3); border-radius: 12px; background: var(--panel); }
   .buys .pick { background: var(--raised); box-shadow: inset 0 0 0 2px var(--us); }

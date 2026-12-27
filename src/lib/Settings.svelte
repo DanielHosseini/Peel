@@ -115,7 +115,7 @@
           {@render card("spells", "spells", "Set my summoner spells", "Picks the ones most players take on your champion, in your lane if you have one, and tells you when it switches them. If you’ve picked your own, Peel leaves them alone.")}
           <div class="extra">
             <span aria-hidden="true">Put Flash on</span>
-            <Switcher label="Put Flash on" options={flash} disabled={!peel.settings.spells} bind:value={() => (peel.settings.flash === "left" ? "left" : "right"), (v) => set("flash", { flash: v as Settings["flash"] })} --track="var(--bg)" />
+            <Switcher label="Put Flash on" options={flash} bind:value={() => (peel.settings.flash === "left" ? "left" : "right"), (v) => set("flash", { flash: v as Settings["flash"] })} --track="var(--bg)" />
             {@render trouble("flash")}
           </div>
         </li>
