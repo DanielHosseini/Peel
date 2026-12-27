@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 fn statics() -> Statics { tokio::runtime::Runtime::new().unwrap().block_on(Statics::load()).expect("game data") }
 fn champ<'a>(s: &'a Statics, k: &str) -> &'a Champ { s.champ_by_key(k).unwrap() }
+/// The pages in the shop, with the usual one on top.
+fn item_sets(s: &Statics, champ: i64, builds: &[Build], map: i64, mayhem: bool) -> Vec<serde_json::Value> { peel_lib::advise::item_sets(s, champ, &ways(s, builds, map), 0, builds, map, mayhem) }
 
 #[test]
 fn reads_real_patch_data() {
@@ -806,6 +808,101 @@ fn a_tank_who_is_also_a_mage_gets_both_pages() {
     assert_eq!(sets.iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Peel: Tank Blitzcrank", "Peel: AP Blitzcrank", "Peel: Winter's Approach Tank Blitzcrank"]);
     assert_eq!(block(1, "Core Final Build"), [3118, 3020, 3087, 4646, 3089, 4645]);
     assert_eq!((block(0, "Situational Items")[0], block(1, "Situational Items")[0]), (3119, 3135), "each page starts with its own kind");
+}
+
+/// Miss Fortune is built with crit or with lethality, about as often. Which one goes first depends on the opponent.
+#[test]
+fn the_build_that_fits_goes_first() {
+    let s = statics();
+    let mf = Build { games: 200_000, items: vec![3072, 3006, 6676, 3031, 3036, 3026], used: [(3072, 0.57), (6676, 0.8), (3031, 0.63), (3036, 0.41), (6697, 0.17), (3142, 0.12), (3814, 0.07), (3094, 0.1)].into(), ..Default::default() };
+    let all = ways(&s, &[mf.clone()], 11);
+    let names: Vec<&str> = all.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names[0], "Crit"); assert!(names.contains(&"Lethality"), "{names:?}");
+    let at = names.iter().position(|n| *n == "Lethality").unwrap();
+    let who = |k: &[&str]| k.iter().map(|k| champ(&s, k)).collect::<Vec<_>>();
+    assert_eq!(best_way(&s, &all, &mf.used, None, &[], 5), (0, "The usual build".into()), "ARAM hides the enemies");
+    let jhin = |games: i64, used: &[(i64, f64)]| Lane { games, used: used.iter().copied().collect(), ..Default::default() };
+    let sharp = [(6676, 0.8), (6697, 0.6), (3142, 0.55), (3814, 0.4), (3072, 0.1), (3031, 0.1), (3036, 0.1)];
+    let foe = champ(&s, "Jhin");
+    assert_eq!(best_way(&s, &all, &mf.used, Some((&jhin(1562, &sharp), foe)), &who(&["Jhin"]), 5), (at, "The usual build against Jhin".into()));
+    assert_eq!(best_way(&s, &all, &mf.used, Some((&jhin(60, &sharp), foe)), &who(&["Jhin"]), 5), (0, "The usual build".into()), "a few dozen games say nothing");
+    assert_eq!(best_way(&s, &[], &mf.used, None, &[], 5), (0, String::new()));
+
+    // Two ways to be a tank: with armor, and a little less often with magic resist.
+    let tank = [Way { name: "Tank".into(), items: vec![3068, 3047, 3075, 3110, 3143, 3083] }, Way { name: "Kaenic Rookern Tank".into(), items: vec![3068, 3047, 2504, 4401, 3065, 3083] }];
+    let used = [(3068, 0.6), (3075, 0.4), (3110, 0.4), (3143, 0.3), (2504, 0.3), (4401, 0.25), (3065, 0.25)].into();
+    let best = |k: &[&str]| best_way(&s, &tank, &used, None, &who(k), 5);
+    assert_eq!(best(&["Lux", "Ahri", "Karthus", "Brand", "Jinx"]), (1, "4 of them deal magic damage".into()));
+    assert_eq!(best(&["Zed", "Darius", "LeeSin", "Lux", "Jinx"]), (0, "The usual build".into()));
+    // With some of them still hidden, those you see aren't all of them.
+    assert_eq!(best(&["Lux", "Ahri"]), (1, "2 of them deal magic damage".into()));
+    assert_eq!(best_way(&s, &tank, &used, None, &who(&["Lux", "Ahri"]), 2), (1, "Both of them deal magic damage".into()));
+    // What players buy against Teemo has his magic damage in it already, so alone he doesn't turn it. Two more do.
+    let teemo = Lane { games: 1500, used: [(3075, 0.5), (3110, 0.5), (3143, 0.5), (2504, 0.29), (4401, 0.29), (3065, 0.29)].into(), ..Default::default() };
+    let into = |lane: &Lane, k: &[&str]| best_way(&s, &tank, &used, Some((lane, champ(&s, "Teemo"))), &who(k), 5);
+    assert_eq!(into(&teemo, &["Teemo"]), (0, "The usual build against Teemo".into()));
+    assert_eq!(into(&teemo, &["Teemo", "Lux", "Ahri"]), (1, "3 of them deal magic damage".into()));
+    // The other way round: magic resist is usual against him, and the rest of his team turns it back.
+    let resist = Lane { games: 1500, used: [(3075, 0.3), (3110, 0.3), (3143, 0.3), (2504, 0.5), (4401, 0.5), (3065, 0.5)].into(), ..Default::default() };
+    assert_eq!(into(&resist, &["Teemo"]), (1, "The usual build against Teemo".into()));
+    assert_eq!(into(&resist, &["Teemo", "Zed", "Darius", "LeeSin", "Caitlyn"]), (0, "4 of them deal physical damage".into()));
+    // Three builds: the one with the most of what the enemies call for goes first.
+    let three = [tank[0].clone(), tank[1].clone(), Way { name: "Force of Nature Tank".into(), items: vec![3068, 3047, 2504, 4401, 3065, 3110] }];
+    let of_three = |k: &[&str]| best_way(&s, &three, &used, None, &who(k), 5);
+    assert_eq!(of_three(&["Lux", "Ahri", "Karthus", "Brand", "Teemo"]), (1, "All of them deal magic damage".into()));
+    assert_eq!(of_three(&["Zed", "Darius", "LeeSin", "Caitlyn", "Pantheon"]), (0, "The usual build".into()));
+    assert_eq!(best_way(&s, &tank, &HashMap::new(), None, &who(&["Lux", "Ahri", "Karthus", "Brand", "Teemo"]), 5), (0, "The usual build".into()), "nobody is known to buy the other one");
+    let turned = [tank[1].clone(), tank[0].clone()];
+    assert_eq!(best_way(&s, &turned, &used, None, &who(&["Zed", "Darius", "LeeSin", "Caitlyn", "Pantheon"]), 5), (1, "All of them deal physical damage".into()));
+
+    // On top of the shop: the highest number comes first. Every page keeps its own items and its own name.
+    let page = |first: usize| peel_lib::advise::item_sets(&s, 21, &all, first, &[mf.clone()], 11, false);
+    let (usual, other) = (page(0), page(at));
+    assert_eq!((&usual[0]["title"], &other[0]["title"]), (&json!("Peel: Crit Miss Fortune"), &json!("Peel: Lethality Miss Fortune")));
+    assert!(other.windows(2).all(|x| x[0]["sortrank"].as_i64() > x[1]["sortrank"].as_i64()));
+    for x in &usual { let y = other.iter().find(|y| y["uid"] == x["uid"]).unwrap(); assert_eq!((&x["title"], &x["blocks"]), (&y["title"], &y["blocks"]), "only the place changes"); }
+    assert_eq!(usual.len(), other.len());
+}
+
+/// In League's own folder our pages stand above those of Blitz, and nobody else's file is touched.
+#[test]
+fn shop_pages_as_files() {
+    use peel_lib::lcu::fill;
+    let dir = std::env::temp_dir().join(format!("peel-files-{}", std::process::id())).join("Global/Recommended");
+    let _ = std::fs::remove_dir_all(&dir);
+    let page = |t: &str| json!({ "title": t, "uid": "x", "associatedChampions": [21], "sortrank": 1, "blocks": [{ "type": "Core", "items": [{ "id": "3031", "count": 1 }] }] });
+    let there = || { let mut v: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect(); v.sort(); v };
+    let read = |n: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(dir.join(n)).unwrap()).unwrap();
+    fill(&dir, &[]).unwrap();
+    assert!(!dir.exists(), "nothing to put there");
+    fill(&dir, &[page("Peel: Crit"), page("Peel: AP"), page("Peel: Lethality")]).unwrap();
+    for (name, text) in [("!!!blitz-0.json", r#"{"title":"Blitz: Crit Smolder","priority":true,"sortrank":1000000000}"#), ("peel-mine.json", "{}")] { std::fs::write(dir.join(name), text).unwrap(); }
+    let ours = |n: usize| format!("!!!!!!0-peel-{n}.json");
+    let (a, b, blitz) = (read(&ours(0)), read(&ours(1)), read("!!!blitz-0.json"));
+    // The game goes by the names. Ours come first whether signs count or not, and in our order.
+    let first = |key: fn(&String) -> String| { let mut v = there(); v.sort_by_key(key); v[..4].to_vec() };
+    let want = [ours(0), ours(1), ours(2), "!!!blitz-0.json".into()];
+    assert_eq!((first(|n| n.to_uppercase()), first(|n| n.chars().filter(|c| c.is_alphanumeric()).collect())), (want.to_vec(), want.to_vec()));
+    // What the first try was called goes too.
+    std::fs::write(dir.join("peel-0.json"), "{}").unwrap();
+    assert_eq!((&a["title"], &a["priority"], &a["blocks"]), (&json!("Peel: Crit"), &json!(true), &page("")["blocks"]));
+    let rank = |v: &serde_json::Value| v["sortrank"].as_i64().unwrap();
+    assert!(rank(&a) > rank(&b) && rank(&b) > rank(&blitz) && rank(&a) <= i32::MAX as i64);
+    // One that can't be taken away, here because it's a folder, doesn't keep the others there.
+    std::fs::create_dir(dir.join(ours(9))).unwrap();
+    assert!(fill(&dir, &[]).is_err());
+    assert_eq!(there(), [ours(9), "!!!blitz-0.json".into(), "peel-mine.json".into()]);
+    std::fs::remove_dir(dir.join(ours(9))).unwrap();
+    fill(&dir, &[page("Peel: Crit"), page("Peel: AP"), page("Peel: Lethality")]).unwrap();
+    // Another champion has fewer pages, and what is the same isn't written again.
+    let old = std::fs::metadata(dir.join(ours(0))).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fill(&dir, &[page("Peel: Crit"), page("Peel: Tank")]).unwrap();
+    assert_eq!((there(), &read(&ours(1))["title"]), (vec![ours(0), ours(1), "!!!blitz-0.json".into(), "peel-mine.json".into()], &json!("Peel: Tank")));
+    assert_eq!(std::fs::metadata(dir.join(ours(0))).unwrap().modified().unwrap(), old);
+    fill(&dir, &[]).unwrap();
+    assert_eq!((there(), read("!!!blitz-0.json")), (["!!!blitz-0.json", "peel-mine.json"].map(String::from).to_vec(), blitz));
+    std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap()).unwrap();
 }
 
 /// A tiny stand-in for the League client that stores item sets.
@@ -2022,4 +2119,83 @@ fn a_mac_shows_no_marks_below_another_window() {
     assert!(in_sight(client, &[pane(1, i32::MAX - 18, client), pane(2, 25, client)], &marks(true)), "our own overlay and the menu bar don't count");
     let all = [pane(3, 0, r(0, 0, 9000, 9000)), pane(7, 0, r(0, 0, 10, 10)), pane(7, 0, client)];
     assert_eq!((largest(&all, 7), largest(&all, 8)), (Some(2), None), "a program's small helper windows are not the one");
+}
+
+#[test]
+fn boots_go_by_the_enemies() {
+    let s = statics();
+    let id = |n: &str| s.items.values().find(|i| i.name == n && i.id < 100_000 && i.maps.contains(&11)).unwrap_or_else(|| panic!("{n}")).id;
+    let foes = |v: &[&str]| v.iter().map(|c| Fighter { champ: champ(&s, c).id, level: 3, gold: 500, ..Default::default() }).collect::<Vec<_>>();
+    let shares = |v: &[(&str, f64)]| v.iter().map(|x| (id(x.0), x.1)).collect::<HashMap<i64, f64>>();
+    let ask = |me: &str, team: &[Fighter], usual: &[(&str, f64)], lane: Option<&[(&str, f64)]>, foe: &str, map: i64| {
+        let v = boots(&s, &Fighter { champ: champ(&s, me).id, level: 3, gold: 500, ..Default::default() }, team, &shares(usual), lane.map(shares).as_ref(), if foe.is_empty() { 0 } else { champ(&s, foe).id }, map);
+        println!("{me}: {:?}", v.iter().map(|b| format!("{}: {}", s.items[&b.item].name, b.why)).collect::<Vec<_>>());
+        assert!((1..=2).contains(&v.len()) && v.iter().all(|b| !b.why.is_empty() && b.gold == s.items[&b.item].gold), "{v:?}");
+        v.into_iter().map(|b| (s.items[&b.item].name.clone(), b.why)).collect::<Vec<_>>()
+    };
+    let (mercs, caps) = ("Mercury's Treads", "Plated Steelcaps");
+    // A tank in ARAM. Only the usual pair is known there, and the enemies decide.
+    let tank: &[(&str, f64)] = &[(mercs, 0.62)];
+    let v = ask("Blitzcrank", &foes(&["Lissandra", "Ahri", "Leona", "Morgana", "Jinx"]), tank, None, "", 12);
+    assert!(v.len() == 1 && v[0].0 == mercs && v[0].1.starts_with("4 of them deal magic damage, and ") && v[0].1.ends_with(" can’t hold you as long"), "{v:?}");
+    let v = ask("Blitzcrank", &foes(&["Jinx", "Darius", "Zed", "Caitlyn", "Ahri"]), tank, None, "", 12);
+    assert_eq!(v[0], (caps.to_string(), "4 of them deal physical damage".to_string()));
+    let v = ask("Blitzcrank", &foes(&["Jinx", "Darius", "Zed", "Ahri", "Lux"]), tank, None, "", 12);
+    assert_eq!(v.iter().map(|x| x.0.as_str()).collect::<HashSet<_>>(), [mercs, caps].into(), "a mix leaves the choice to you");
+    // Resistance against damage that nobody deals is never right.
+    assert!(ask("Blitzcrank", &foes(&["Jinx", "Darius", "Zed", "Caitlyn", "Talon"]), tank, None, "", 12).iter().all(|x| x.0 != mercs));
+    assert!(ask("Darius", &foes(&["Lissandra", "Ahri", "Lux", "Morgana", "Zyra"]), &[(caps, 0.9)], None, "", 11).iter().all(|x| x.0 != caps));
+    // A marksman keeps to what suits them, with a number that says so.
+    let v = ask("Jinx", &foes(&["Garen", "Vi", "Ahri", "Caitlyn", "Lux"]), &[("Berserker's Greaves", 0.93)], None, "Caitlyn", 11);
+    assert_eq!(v, [("Berserker's Greaves".to_string(), "93% of Jinx players buy them".to_string())]);
+    let v = ask("Ahri", &foes(&["Garen", "Vi", "Zed", "Caitlyn", "Lux"]), &[], Some(&[("Sorcerer's Shoes", 0.56), ("Ionian Boots of Lucidity", 0.32), (caps, 0.11), (mercs, 0.01)]), "Zed", 11);
+    assert_eq!(v, [("Sorcerer's Shoes".to_string(), "56% of Ahri players buy them against Zed".to_string()), ("Ionian Boots of Lucidity".to_string(), "Your abilities and summoner spells are ready sooner".to_string())]);
+    // Top lane: the opponent counts double, and even more so when the numbers are about exactly this matchup.
+    let rest = ["Vi", "Ahri", "Jinx", "Lux"];
+    let first = |foe: &str, lane: Option<&[(&str, f64)]>| ask("Sion", &foes(&[&[foe][..], &rest].concat()), &[(caps, 0.5), (mercs, 0.4)], lane, foe, 11)[0].0.clone();
+    assert_eq!((first("Darius", None).as_str(), first("Teemo", None).as_str()), (caps, mercs));
+    assert_eq!(first("Garen", Some(&[(mercs, 0.67), ("Boots of Swiftness", 0.18), (caps, 0.13)])), mercs, "what players buy against exactly him comes first");
+    // Whoever is ahead counts for more: here it is the only one with physical damage.
+    let mut fed = foes(&["Ahri", "Lux", "Jinx"]);
+    let even = ask("Sion", &fed, &[(caps, 0.45), (mercs, 0.45)], None, "", 12);
+    fed[2] = Fighter { gold: 9000, kills: 15, level: 14, ..fed[2].clone() };
+    let after = ask("Sion", &fed, &[(caps, 0.45), (mercs, 0.45)], None, "", 12);
+    assert!(even[0].0 == mercs && after[0] == (caps.to_string(), "Softens Jinx’s attacks".to_string()), "{even:?} {after:?}");
+}
+
+#[test]
+fn boots_make_room_once_you_have_them() {
+    let s = statics();
+    let foes: Vec<Fighter> = ["Ahri", "Jinx"].map(|c| Fighter { champ: champ(&s, c).id, level: 3, gold: 500, ..Default::default() }).into();
+    let ask = |c: &str, items: &[i64], map: i64| boots(&s, &Fighter { champ: champ(&s, c).id, items: items.to_vec(), ..Default::default() }, &foes, &HashMap::new(), None, 0, map).len();
+    // The first pair for 300 gold still has to be finished, and so has the free one from the rune.
+    for some in [&[][..], &[1001], &[2422], &[3190, 3110, 3050]] { assert!(ask("Leona", some, 12) > 0, "{some:?}"); }
+    // Upgraded ones count too. Riot doesn't call Gunmetal Greaves boots.
+    for done in [3006, 3047, 3111, 3010, 3172, 3173, 1111] { assert_eq!(ask("Yasuo", &[done], 11), 0, "{done}"); }
+    assert_eq!((ask("Leona", &[3190, 3110, 3050, 3109], 12), ask("Yuumi", &[], 11)), (0, 0), "they don't want any");
+    assert!(boots(&s, &Fighter { champ: 89, ..Default::default() }, &[], &HashMap::new(), None, 0, 11).is_empty() && !s.items[&3172].finished);
+    // Boots come from `boots` alone.
+    assert!(counter_items(&s, &Fighter { champ: 89, ..Default::default() }, &foes, &[(3111, 0.9), (3047, 0.9)].into(), 11).1.iter().all(|b| !s.items[&b.item].boots));
+    // Everyone gets a pair against anyone, also when the only enemy is their own champion.
+    for a in s.champs.values().filter(|c| c.id != 350) { for b in s.champs.values().filter(|b| b.id % 9 == 0 || b.id == a.id) { for lane in [None, Some(HashMap::from([(3009, 1.0)]))] {
+        let v = boots(&s, &Fighter { champ: a.id, ..Default::default() }, &[Fighter { champ: b.id, ..Default::default() }], &HashMap::new(), lane.as_ref(), b.id, 11);
+        assert!((1..=2).contains(&v.len()) && v.iter().all(|x| !x.why.is_empty()), "{} against {}: {v:?}", a.name, b.name);
+    } } }
+}
+
+#[test]
+fn no_boots_before_the_rune_brings_them() {
+    let s = statics();
+    let read = |runes: serde_json::Value, items: serde_json::Value| live::parse(&json!({"activePlayer": {"riotId": "A#1", "level": 3, "abilities": {}, "fullRunes": {"generalRunes": runes}}, "allPlayers": [{"riotId": "A#1", "championName": "Vi", "team": "ORDER", "items": items}], "gameData": {"gameMode": "CLASSIC", "gameTime": 30.0}, "events": {"Events": []}}), &s).unwrap().barefoot;
+    let shoes = json!([{"id": 8010}, {"id": 8304}]);
+    assert_eq!([read(shoes.clone(), json!([])), read(shoes, json!([{"itemID": 2422, "count": 1}])), read(json!([{"id": 8010}]), json!([])), read(json!(null), json!([]))], [true, false, false, false]);
+}
+
+#[test]
+fn how_many_wear_the_usual_boots() {
+    let build = |boots: serde_json::Value| read_build(&json!({ "data": { "summary": { "average_stats": { "play": 5000, "win_rate": 0.5 } }, "boots": boots, "core_items": { "ids": [6657, 3118, 3157], "play": 900 } } })).unwrap().used;
+    assert_eq!((build(json!({ "ids": [3172], "play": 900, "pick_rate": 0.88 }))[&3006], build(json!({ "ids": [3020], "play": 40, "pick_rate": 0.9 }))[&3020]), (0.88, 0.3), "forty games are too few");
+    assert_eq!(read_lane(&json!({ "last_items": [{ "ids": [3157], "play": 93, "pick_rate": 0.4009 }, { "ids": [3089], "play": 4, "pick_rate": 0.0 }] })).games, 232);
+    let lane = |play: i64| read_lane(&json!({ "last_items": [{ "ids": [3157], "pick_rate": 0.4 }], "boots": [{ "ids": [3020], "play": play, "pick_rate": 0.7 }, { "ids": [3158], "play": 20, "pick_rate": 0.3 }] })).used.contains_key(&3020);
+    assert_eq!((lane(300), lane(50)), (true, false));
 }

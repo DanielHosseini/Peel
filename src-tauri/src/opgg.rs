@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use std::{collections::{HashMap, HashSet}, sync::{Mutex, RwLock, }, time::{Duration, Instant}};
 
 const URL: &str = "https://mcp-api.op.gg/mcp";
-pub const KIND: &str = "opgg-10";
+pub const KIND: &str = "opgg-12";
 pub const HALF_DAY: i64 = 12 * 3600 * 1000;
 /// An answer stays good for as long as the patch had been out when it was given, and for at least half a day. The first days rest on few games,
 /// and later the numbers hardly move. An answer from the future means the clock was wrong, so it is asked for again.
@@ -39,7 +39,7 @@ pub struct Mate { pub role: String, pub champ: i64, pub games: i64, pub wins: i6
 pub struct Style { pub name: String, pub games: i64, pub wins: i64 }
 /// One champion in one lane against one opponent. `counters` covers every opponent, seen from the champion's side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct Lane { pub counters: Vec<Rate>, pub runes: Vec<RuneStat>, pub used: HashMap<i64, f64>, pub tip: String,
+pub struct Lane { pub counters: Vec<Rate>, pub runes: Vec<RuneStat>, pub used: HashMap<i64, f64>, /** how many games the items in `used` are from */ #[serde(default)] pub games: i64, pub tip: String,
     /** the champion in this lane over the last patches, oldest first */ #[serde(default)] pub trend: Vec<Patch>, /** from and until which minute, 0 for no end, and how many of the games that end then are won */ #[serde(default)] pub lengths: Vec<(i64, i64, f64)> }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Patch { /** "26.24", as players say it */ pub name: String, pub rate: f64, pub picked: f64, pub banned: f64 }
@@ -146,7 +146,7 @@ impl Opgg {
             Want::Build { aram, role, champ } => {
                 let f = ["data.summary.average_stats.{play,win_rate,rank}", "data.summary.roles",
                     "data.runes.{primary_page_id,primary_rune_ids[],secondary_page_id,secondary_rune_ids[],stat_mod_ids[],play,win}",
-                    "data.summoner_spells.{ids[],play}", "data.starter_items.{ids[],play}", "data.core_items.{ids[],play}", "data.boots.{ids[],play}", "data.fourth_items[].{ids[],pick_rate,play}", "data.fifth_items[].{ids[],pick_rate,play}",
+                    "data.summoner_spells.{ids[],play}", "data.starter_items.{ids[],play}", "data.core_items.{ids[],play}", "data.boots.{ids[],play,pick_rate}", "data.fourth_items[].{ids[],pick_rate,play}", "data.fifth_items[].{ids[],pick_rate,play}",
                     "data.sixth_items[].{ids[],pick_rate,play}", "data.last_items[].{ids[],pick_rate,play}", "data.skills.{order[],play}", "data.skill_combos[].{name,video_url}", "data.damage_type"];
                 // Only the Rift has lanes to win with. It says nothing about your own, so that one is left out.
                 let with = LANES.iter().filter(|l| !*aram && l.0 != role).map(|l| format!("data.synergies.{}[].{{synergy_champion_id,play,win}}", l.1));
@@ -188,7 +188,7 @@ pub fn slug(c: &Champ) -> String {
 
 fn ids(v: &Value) -> Vec<i64> { v.as_array().into_iter().flatten().filter_map(Value::as_i64).collect() }
 /// Items nobody can buy, and the one in the shop that turns into them: the four that grow from a Tear, and boots from a quest.
-const GROWN: [(i64, i64); 10] = [(3040, 3003), (3042, 3004), (3121, 3119), (2530, 2526), (3168, 3008), (3170, 3009), (3171, 3158), (3173, 3111), (3174, 3047), (3175, 3020)];
+const GROWN: [(i64, i64); 11] = [(3040, 3003), (3042, 3004), (3121, 3119), (2530, 2526), (3168, 3008), (3170, 3009), (3171, 3158), (3172, 3006), (3173, 3111), (3174, 3047), (3175, 3020)];
 pub fn in_shop(i: i64) -> i64 { GROWN.iter().find(|g| g.0 == i).map_or(i, |g| g.1) }
 fn bought(v: &Value) -> Vec<i64> { ids(v).into_iter().map(in_shop).collect() }
 fn list(v: &Value) -> impl Iterator<Item = &Value> { v.as_array().into_iter().flatten() }
@@ -232,7 +232,10 @@ pub fn read_build(v: &Value) -> Option<Build> {
     for i in later.iter().flat_map(|k| rows(k)).flat_map(|r| bought(&r["ids"])) { add(i); }
     let mut used: HashMap<i64, f64> = HashMap::new();
     for r in later.iter().chain(&["last_items"]).flat_map(|k| rows(k)) { for i in bought(&r["ids"]) { let u = used.entry(i).or_default(); *u = u.max(r["pick_rate"].as_f64().unwrap_or(0.0)); } }
-    for i in core.iter().chain(&boots) { let u = used.entry(*i).or_default(); *u = u.max(0.3); }
+    for i in core.iter() { let u = used.entry(*i).or_default(); *u = u.max(0.3); }
+    // How many take the usual pair says how much of a choice there is. A few dozen games don't.
+    let worn = d["boots"]["pick_rate"].as_f64().filter(|_| d["boots"]["play"].as_i64() >= Some(100)).unwrap_or(0.3);
+    for i in &boots { used.insert(*i, worn); }
     // The average is rounded to whole percents. The split by play style carries the exact counts.
     let (n, w) = list(&d["summary"]["roles"]).fold((0, 0), |a, r| (a.0 + r["stats"]["play"].as_i64().unwrap_or(0), a.1 + r["stats"]["win"].as_i64().unwrap_or(0)));
     let rate = if n * 2 > games { w as f64 / n as f64 } else { avg["win_rate"].as_f64().unwrap_or(0.5) };
@@ -247,7 +250,10 @@ pub fn read_build(v: &Value) -> Option<Build> {
 }
 pub fn read_lane(d: &Value) -> Lane {
     let mut used = HashMap::new();
-    for r in list(&d["last_items"]).chain(list(&d["boots"])) { for i in bought(&r["ids"]) { let u: &mut f64 = used.entry(i).or_default(); *u = u.max(r["pick_rate"].as_f64().unwrap_or(0.0)); } }
+    // Too few games against this opponent say nothing about boots. Then the usual ones count.
+    let worn = list(&d["boots"]).map(|r| r["play"].as_i64().unwrap_or(100)).sum::<i64>() >= 100;
+    for r in list(&d["last_items"]).chain(list(&d["boots"]).filter(|_| worn)) { for i in bought(&r["ids"]) { let u: &mut f64 = used.entry(i).or_default(); *u = u.max(r["pick_rate"].as_f64().unwrap_or(0.0)); } }
+    let games = list(&d["last_items"]).filter_map(|r| Some(r["play"].as_f64()? / r["pick_rate"].as_f64().filter(|p| *p > 0.0)?)).fold(0.0, f64::max).round() as i64;
     // No games of some length is not a win rate of 0%. It still says where the length before it ends.
     let ends: Vec<(i64, f64)> = list(&d["game_lengths"]).filter_map(|r| Some((r["game_length"].as_i64()?, r["rate"].as_f64().unwrap_or(0.0)))).collect();
     // Newest first, and win, pick and ban each on their own.
@@ -257,7 +263,7 @@ pub fn read_lane(d: &Value) -> Lane {
     Lane {
         trend, lengths: ends.iter().enumerate().filter(|(_, x)| x.1 > 0.0).map(|(i, x)| (x.0, ends.get(i + 1).map_or(0, |n| n.0), x.1)).collect(),
         counters: list(&d["counters"]).filter_map(|c| Some(Rate { champ: c["champion_id"].as_i64()?, games: c["play"].as_i64()?, wins: c["win"].as_i64()?, ..Default::default() })).collect(),
-        runes: list(&d["runes"]).filter_map(read_runes).collect(), used, tip: d["opponent_champion_tip"].as_str().unwrap_or("").trim().into(),
+        runes: list(&d["runes"]).filter_map(read_runes).collect(), used, games, tip: d["opponent_champion_tip"].as_str().unwrap_or("").trim().into(),
     }
 }
 

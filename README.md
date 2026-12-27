@@ -48,7 +48,7 @@ Nobody has tried Peel on a real Mac yet. If you do, please [say how it went](htt
 
 <img src="docs/images/champion-select.webp" alt="Champion select in Peel, with both teams, combos, a tip against the lane opponent, runes, spells and the usual build">
 
-Peel suggests bans for your lane and your team, then picks and counters. When you have a champion, it puts up to three rune pages, your summoner spells and up to four item pages in League. If you change something yourself, Peel leaves it alone.
+Peel suggests bans for your lane and your team, then picks and counters. When you have a champion, it puts up to three rune pages, your summoner spells and up to four item pages in League. The build that fits best goes first in the shop. If you’d rather go crit, lethality or AP, click that one and it goes first instead. If you change something yourself, Peel leaves it alone.
 
 ### ARAM and Mayhem
 
@@ -64,7 +64,7 @@ Peel ranks your cards and the bench, marks one as the best pick and tells you wh
 <td width="50%"><img src="docs/images/overlay-objectives.webp" alt="Baron in 12 seconds"><br>Peel reminds you before dragons, Void Grubs, Rift Herald and Baron spawn.</td>
 </tr>
 <tr>
-<td><img src="docs/images/overlay-dead.webp" alt="An item to buy with the reason, and item gold per lane"><br>Peel tells you which items help against these enemies, and why. While you’re dead, you also see who’s ahead in item gold.</td>
+<td><img src="docs/images/overlay-dead.webp" alt="An item to buy with the reason, and item gold per lane"><br>Peel tells you which boots to buy and which items help against these enemies, and why. While you’re dead, you also see who’s ahead in item gold.</td>
 <td><img src="docs/images/overlay-relics.webp" alt="Countdowns on health relics on the minimap"><br>ARAM’s health relics get a countdown on the minimap.</td>
 </tr>
 <tr>

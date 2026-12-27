@@ -1,5 +1,5 @@
 //! Every recommendation is made here, as plain functions over data, so each one can be tested.
-use crate::{statics::{Augment, Champ, Item, Statics}, opgg::{Build, Rate, RuneStat}};
+use crate::{statics::{Augment, Champ, Item, Statics}, opgg::{Build, Lane, Rate, RuneStat}};
 use serde::Serialize;
 use std::{collections::{HashMap, HashSet}, sync::LazyLock};
 
@@ -164,7 +164,7 @@ pub fn runes(usual: Option<&RuneStat>, lane: &[RuneStat], n: usize) -> Vec<(Rune
 pub struct Fighter { pub champ: i64, pub items: Vec<i64>, pub level: i64, pub kills: i64, pub deaths: i64, pub gold: i64, /** nobody else in the team */ pub alone: bool }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Buy { pub item: i64, pub gold: i64, pub why: String }
+pub struct Buy { pub item: i64, pub gold: i64, pub why: String, pub boots: bool }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Threat { pub champ: i64, pub ahead: bool, pub line: String }
 
@@ -180,7 +180,7 @@ pub fn magical(c: &Champ) -> bool {
 /// Can stand in front. Zoe scores 7 for defence too, but nobody hides behind her.
 fn front(c: &Champ) -> bool { c.tags.first().is_some_and(|t| t == "Tank") || c.defense >= 7 && c.range < 300.0 }
 
-struct Enemy<'a> { c: &'a Champ, own: Vec<&'a Item>, gold: i64, /** part of their team's strength, 1 for a lone enemy */ share: f64, /** next to the strongest one, who has 1 */ near: f64 }
+struct Enemy<'a> { c: &'a Champ, own: Vec<&'a Item>, gold: i64, /** part of their team's strength, 1 for a lone enemy */ share: f64, /** next to the strongest one, who has 1 */ near: f64, /** clearly ahead of everyone, so the one you need an answer to first */ fed: bool }
 impl Enemy<'_> {
     fn has(&self, tag: &str) -> usize { self.own.iter().filter(|i| i.tags.iter().any(|t| t == tag)).count() }
     fn is(&self, class: &str) -> bool { self.c.tags.first().is_some_and(|t| t == class) }
@@ -207,18 +207,106 @@ const ONE_OF: [&[&str]; 8] = [
     &["Manamune", "Muramana", "Archangel's Staff", "Seraph's Embrace", "Winter's Approach", "Fimbulwinter", "Whispering Circlet", "Diadem of Songs"],
 ];
 
-/// Three different answers to the enemies in this very game, one or five of them, so the choice stays with the player.
-/// Every answer does something against them. What players usually buy only decides between answers.
-pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &HashMap<i64, f64>, map: i64) -> (Option<Threat>, Vec<Buy>) {
-    let Some(mine) = s.champs.get(&me.champ) else { return (None, vec![]) };
+/// The enemies by how strong they are, and whether the strongest is ahead of everyone.
+fn size_up<'a>(s: &'a Statics, me: &Fighter, enemies: &[Fighter]) -> (Vec<Enemy<'a>>, bool) {
     let danger = |f: &Fighter| (f.gold as f64 * (1.0 + 0.04 * (f.kills - f.deaths) as f64).max(0.2) + 150.0 * f.level as f64).max(1.0);
     let known = || enemies.iter().filter_map(|f| Some((f, s.champs.get(&f.champ)?)));
     let (all, most) = known().map(|f| danger(f.0)).fold((0.0, 0.0), |a: (f64, f64), d| (a.0 + d, a.1.max(d)));
-    let foes: Vec<Enemy> = known().map(|(f, c)| Enemy { c, own: f.items.iter().filter_map(|i| s.items.get(i)).collect(), gold: f.gold, share: danger(f) / all, near: danger(f) / most }).collect();
-    let Some(top) = foes.iter().max_by(|a, b| a.near.total_cmp(&b.near)) else { return (None, vec![]) };
+    let mut foes: Vec<Enemy> = known().map(|(f, c)| Enemy { c, own: f.items.iter().filter_map(|i| s.items.get(i)).collect(), gold: f.gold, share: danger(f) / all, near: danger(f) / most, fed: false }).collect();
     // You count too, or a lone enemy could never be ahead.
     let avg = (foes.iter().map(|f| f.gold).sum::<i64>() + me.gold) as f64 / (foes.len() + 1) as f64;
-    let ahead = top.gold as f64 > avg * 1.2 && top.gold > 1500;
+    let ahead = foes.iter().max_by(|a, b| a.near.total_cmp(&b.near)).is_some_and(|top| top.gold as f64 > avg * 1.2 && top.gold > 1500);
+    for e in &mut foes { e.fed = ahead && e.near == 1.0; }
+    (foes, ahead)
+}
+/// How many of `all` enemies deal this kind of damage, when no single name says it better.
+fn many(n: usize, all: usize, kind: &str) -> String { match (n, all) { (2, 2) => format!("Both of them deal {kind} damage"), _ if n == all => format!("All of them deal {kind} damage"), _ => format!("{n} of them deal {kind} damage") } }
+/// Takes a place for good. By price, as a grown Muramana can't be bought, and the support item keeps its slot for the whole game.
+fn big(i: &Item) -> bool { i.gold >= if i.boots { 900 } else { 2000 } || ["GoldPer", "Lane"].iter().all(|t| i.tags.iter().any(|x| x == t)) }
+/// Below this, a kind of damage is too rare to buy anything against.
+const FEW: f64 = 0.25;
+
+/// The boots you can buy, and what they do for you. Steelcaps and Mercury's Treads are about the enemies instead.
+const BOOTS: [(i64, &str); 7] = [(3006, "You attack faster"), (3008, "You heal from the damage you deal"), (3009, "The fastest boots, and slows hold you less"), (3020, "More of your magic damage gets through"),
+    (STEELCAPS, ""), (MERCURY, ""), (3158, "Your abilities and summoner spells are ready sooner")];
+const STEELCAPS: i64 = 3047;
+const MERCURY: i64 = 3111;
+/// How often each class wears each of them, for the ones the statistics leave out. In ARAM they only name the most common pair.
+/// Counted on 27 December 2026 in 21,000 ranked games from around patch 26.1. The second pair is newer than those, so it gets a little.
+const WORN: [(&str, [f64; 7]); 6] = [("Fighter", [0.14, 0.02, 0.07, 0.08, 0.34, 0.26, 0.11]), ("Tank", [0.0, 0.0, 0.20, 0.04, 0.43, 0.28, 0.05]), ("Mage", [0.01, 0.0, 0.04, 0.69, 0.03, 0.06, 0.18]),
+    ("Marksman", [0.57, 0.02, 0.19, 0.03, 0.06, 0.04, 0.11]), ("Assassin", [0.02, 0.0, 0.03, 0.46, 0.04, 0.11, 0.33]), ("Support", [0.01, 0.0, 0.29, 0.05, 0.04, 0.04, 0.57])];
+/// She sits on her teammates: 96 of 100 finish without boots.
+const YUUMI: i64 = 350;
+/// The pair of boots to buy, and a second one when that is nearly as good. Nothing once you have a pair.
+/// It starts from what players of your champion wear, against your lane opponent when `matchup` knows, and the kind of damage in this game moves that towards Steelcaps or Mercury's Treads.
+/// How much was fitted on those games and tried on 29,000 others: where it differs from the usual pair, those who bought it won 1.5 points more (give or take 1.5).
+/// With each enemy who deals magic damage, Mercury's Treads win some 3 points more next to Steelcaps. For attack speed and the like, the enemies made no difference that can be seen.
+pub fn boots(s: &Statics, me: &Fighter, enemies: &[Fighter], usual: &HashMap<i64, f64>, matchup: Option<&HashMap<i64, f64>>, foe: i64, map: i64) -> Vec<Buy> {
+    let Some(mine) = s.champs.get(&me.champ).filter(|c| c.id != YUUMI) else { return vec![] };
+    let own: Vec<&Item> = me.items.iter().filter_map(|i| s.items.get(i)).collect();
+    // Jarvan I's are all boots in one, for 300 gold. And whoever has four big items by now doesn't want any.
+    if own.iter().any(|i| i.boots && (i.gold >= 900 || i.id == 1111)) || own.iter().filter(|i| big(i)).count() >= 4 { return vec![]; }
+    let (foes, _) = size_up(s, me, enemies);
+    if foes.is_empty() { return vec![]; }
+    let matchup = matchup.filter(|u| BOOTS.iter().any(|b| u.contains_key(&b.0)));
+    let used = matchup.unwrap_or(usual);
+    // Your lane opponent counts double, unless the numbers are about them already. Then only the others are left to look at.
+    let others = matchup.is_some() && foes.iter().any(|e| e.c.id != foe);
+    let weight = |e: &Enemy| e.share * if e.c.id != foe { 1.0 } else if others { 0.0 } else { 2.0 };
+    let part = |f: &dyn Fn(&Enemy) -> f64| foes.iter().map(|e| weight(e) * f(e)).sum::<f64>() / foes.iter().map(weight).sum::<f64>();
+    // Next to a usual team: half of it deals magic damage, and 0.7 is the crowd control of a usual champion.
+    let (magic, locks) = (part(&|e| if e.physical() { 0.0 } else { 1.0 }) - 0.49, part(&|e| e.c.locks) - 0.69);
+    let pull = if others { 2.0 } else { 3.0 };
+
+    let class = WORN.iter().find(|w| mine.tags.first().is_some_and(|t| t == w.0)).unwrap_or(&WORN[0]).1;
+    let known: f64 = BOOTS.iter().filter_map(|b| used.get(&b.0)).sum();
+    let left: f64 = BOOTS.iter().zip(class).filter(|(b, _)| !used.contains_key(&b.0)).map(|x| x.1).sum();
+    let ap: f64 = foes.iter().filter(|e| !e.physical()).map(|e| e.share).sum();
+    // Tenacity does nothing for someone who is knocked up.
+    let holds = |e: &&Enemy| e.c.locks >= 0.8 && e.c.kit.iter().any(|k| { let t = k.text.to_lowercase(); ["stun", "root", "charm", "taunt", "fear", "asleep", "flee"].iter().any(|w| t.contains(w)) });
+    let holder = foes.iter().filter(holds).max_by(|a, b| (a.near * a.c.locks).total_cmp(&(b.near * b.c.locks))).filter(|_| foes.iter().map(|e| e.share * e.c.locks).sum::<f64>() >= 0.7);
+    let mut all: Vec<(f64, f64, usize)> = BOOTS.iter().enumerate().filter(|(_, b)| s.items.get(&b.0).is_some_and(|i| i.finished && i.maps.contains(&map))).filter_map(|(n, b)| {
+        // When the numbers name every pair that the class wears, nothing is left for the others.
+        let worn = used.get(&b.0).copied().unwrap_or_else(|| if left > 0.0 { class[n] / left * (1.0 - known).max(0.03) } else { 0.0 });
+        // Against damage that hardly anyone deals, a pair does nothing, however popular it is.
+        let push = match b.0 { STEELCAPS if 1.0 - ap < FEW => return None, MERCURY if ap < FEW && holder.is_none() => return None, STEELCAPS => -pull * magic, MERCURY => pull * (magic + 0.1 * locks), _ => 0.0 };
+        Some((worn * push.exp(), worn, n))
+    }).collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+    let best = all.first().map_or(0.0, |x| x.0);
+
+    // Who deals it: one name when that one is ahead, is the only one, or is one of two in a larger team. Of two it's your lane opponent first. Otherwise only how many.
+    let deals = |physical: bool| {
+        let v: Vec<&Enemy> = foes.iter().filter(|e| e.physical() == physical).collect();
+        let rank = |e: &Enemy| e.near + if e.fed { 2.0 } else if e.c.id == foe { 1.0 } else if !physical && holder.is_some_and(|h| h.c.id == e.c.id) { 0.5 } else { 0.0 };
+        let top = v.iter().copied().max_by(|a, b| rank(a).total_cmp(&rank(b)));
+        (top.filter(|e| e.fed || v.len() == 1 || v.len() == 2 && foes.len() > 2), v.len())
+    };
+    all.iter().take(2).filter(|x| x.0 >= best * 0.4).map(|&(_, worn, n)| {
+        let (id, does) = BOOTS[n];
+        let why = match id {
+            STEELCAPS => match deals(true) { (Some(e), _) if e.attacks() => format!("Softens {}’s attacks", e.c.name), (Some(e), _) => format!("Armor against {}", e.c.name), (None, n) => many(n, foes.len(), "physical") },
+            MERCURY => match (deals(false), holder.map(|h| &h.c.name)) {
+                ((Some(e), _), Some(h)) if e.c.name == *h => format!("Magic resist and shorter crowd control against {h}"),
+                // One name is enough.
+                ((Some(e), _), _) => format!("Magic resist against {}", e.c.name),
+                ((None, 0), Some(h)) => format!("{h} can’t hold you as long"),
+                ((None, n), Some(h)) => format!("{}, and {h} can’t hold you as long", many(n, foes.len(), "magic")),
+                ((None, n), None) => many(n, foes.len(), "magic"),
+            },
+            _ if worn >= 0.5 && used.contains_key(&id) => format!("{} of {} players buy them{}", pct(worn), mine.name, match s.champs.get(&foe) { Some(f) if matchup.is_some() => format!(" against {}", f.name), _ if map == 12 => " in ARAM".into(), _ => String::new() }),
+            _ => does.into(),
+        };
+        Buy { item: id, gold: s.items[&id].gold, why, boots: true }
+    }).collect()
+}
+
+/// Three different answers to the enemies in this very game, one or five of them, so the choice stays with the player.
+/// Every answer does something against them. What players usually buy only decides between answers. Boots have their own advice, in `boots`.
+pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &HashMap<i64, f64>, map: i64) -> (Option<Threat>, Vec<Buy>) {
+    let Some(mine) = s.champs.get(&me.champ) else { return (None, vec![]) };
+    let (foes, ahead) = size_up(s, me, enemies);
+    let Some(top) = foes.iter().max_by(|a, b| a.near.total_cmp(&b.near)) else { return (None, vec![]) };
     let type_of = if top.has("CriticalStrike") > 0 { "crit" } else if top.has("AttackSpeed") > 1 { "attack speed" }
         else if top.physical() { "attack damage" } else { "magic damage" };
     // Armour on a tank says nothing about the damage to come.
@@ -229,10 +317,8 @@ pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &H
     let front = mine.tags.first().is_some_and(|t| t == "Tank") || (mine.defense >= 6 && mine.range < 300.0);
     let (caster, tank) = (magical(mine), mine.tags.first().is_some_and(|t| t == "Tank" || t == "Support" && mine.tags.iter().any(|t| t == "Tank")));
     let have: HashSet<&str> = me.items.iter().filter_map(|i| s.items.get(i)).map(|i| i.name.as_str()).collect();
-    let boots = me.items.iter().filter_map(|i| s.items.get(i)).any(|i| i.boots && i.gold >= 900);
-    // Six big items leave no room for advice. By price, as a grown Muramana can't be bought, and the support item keeps its slot for the whole game.
-    let big = |i: &&Item| i.gold >= if i.boots { 900 } else { 2000 } || ["GoldPer", "Lane"].iter().all(|t| i.tags.iter().any(|x| x == t));
-    if me.items.iter().filter_map(|i| s.items.get(i)).filter(big).count() >= 6 { return (Some(threat), vec![]); }
+    // Six big items leave no room for advice.
+    if me.items.iter().filter_map(|i| s.items.get(i)).filter(|i| big(i)).count() >= 6 { return (Some(threat), vec![]); }
     // Cutting healing twice does nothing more. A component still has to be finished.
     let cuts = me.items.iter().filter_map(|i| s.items.get(i)).any(|i| i.finished && i.desc.contains("wounds"));
     let clash = |n: &str| ONE_OF.iter().any(|g| g.contains(&n) && g.iter().any(|x| have.contains(x)));
@@ -240,25 +326,23 @@ pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &H
     // The strongest enemy something is true of. Someone who is ahead of everyone is who you need an answer to first.
     type Is<'a> = &'a dyn Fn(&Enemy) -> bool;
     let who = |p: Is| foes.iter().filter(|e| p(e)).max_by(|a, b| a.near.total_cmp(&b.near));
-    let aim = |e: &Enemy| if ahead && e.near == 1.0 { 1.3 } else { 1.0 };
+    let aim = |e: &Enemy| if e.fed { 1.3 } else { 1.0 };
     // How much of their team something is true of: by number or by strength, whichever is more. It counts for half when the one who is ahead isn't among them.
     let some = |p: Is, base: f64, more: f64, n: usize, one: &str, many: &str| {
         let v: Vec<&Enemy> = foes.iter().filter(|e| p(e)).collect();
         let part = (v.len() as f64 / foes.len() as f64).max(v.iter().map(|e| e.share).sum());
-        let fed = v.iter().find(|e| ahead && e.near == 1.0);
+        let fed = v.iter().find(|e| e.fed);
         (part >= 0.3).then(|| ((base + more * part) * if fed.is_some() { 1.3 } else if ahead { 0.5 } else { 1.0 }, n,
             match (fed, &v[..]) { (Some(e), _) | (None, [e]) => format!("{} {one}", e.c.name), _ => format!("{} of them {many}", v.len()) }))
     };
     let ad: f64 = foes.iter().filter(|e| e.physical()).map(|e| e.share).sum();
     let locks: f64 = foes.iter().map(|e| e.share * e.c.locks).sum();
-    // Below this, a kind of damage is too rare to buy anything against.
-    const FEW: f64 = 0.25;
 
     // Without statistics any answer will do. A healer who is alone builds for themselves, so what healers usually buy says nothing.
     let any = used_by.is_empty() || me.alone && mine.mends;
     let crits = any || used_by.iter().any(|(i, u)| *u >= 0.02 && s.items.get(i).is_some_and(|i| i.tags.iter().any(|t| t == "CriticalStrike")));
     let mut ranked: Vec<(f64, &Item, Vec<(f64, usize, String)>)> = s.items.values()
-        .filter(|i| i.finished && i.maps.contains(&map) && !have.contains(i.name.as_str()) && !clash(&i.name) && !(i.boots && boots))
+        .filter(|i| i.finished && !i.boots && i.maps.contains(&map) && !have.contains(i.name.as_str()) && !clash(&i.name))
         // Nobody to shield or heal.
         .filter(|i| !me.alone || !i.desc.contains("heal and shield power") && !i.desc.split(|c: char| !c.is_alphabetic()).any(|w| w == "ally" || w == "allies"))
         .filter_map(|i| {
@@ -286,9 +370,9 @@ pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &H
             if says("less damage from critical") { hit(who(&|e| e.has("CriticalStrike") > 0), 0.85, 2, &|n| format!("{n}’s crits hit you softer")); }
             if says("attack speed of nearby") { hit(who(&|e| e.has("AttackSpeed") > 0), 0.8, 3, &|n| format!("Slows {n}’s attacks")); }
             if says("spell shield") { hit(who(&|e| !e.physical() || e.c.locks >= 1.0), 0.25, 6, &|n| format!("Blocks one of {n}’s spells")); }
-            if says("enter stasis") { hit(who(&|e| e.is("Assassin") || ahead && e.near == 1.0 && e.physical()), 0.35, 7, &|n| format!("Lets you wait out {n}")); }
-            if says("below 30%") { hit(who(&|e| (e.is("Assassin") || ahead && e.near == 1.0) && !(says("taking magic damage") && e.physical())), 0.3, 13, &|n| format!("Keeps you alive when {n} bursts you")); }
-            if says("upon taking lethal damage") { hit(who(&|e| e.is("Assassin") || ahead && e.near == 1.0), 0.35, 13, &|n| format!("Brings you back if {n} kills you")); }
+            if says("enter stasis") { hit(who(&|e| e.is("Assassin") || e.fed && e.physical()), 0.35, 7, &|n| format!("Lets you wait out {n}")); }
+            if says("below 30%") { hit(who(&|e| (e.is("Assassin") || e.fed) && !(says("taking magic damage") && e.physical())), 0.3, 13, &|n| format!("Keeps you alive when {n} bursts you")); }
+            if says("upon taking lethal damage") { hit(who(&|e| e.is("Assassin") || e.fed), 0.35, 13, &|n| format!("Brings you back if {n} kills you")); }
             if tag("Tenacity") && locks >= 0.8 { hit(who(&|e| e.c.locks >= 1.0), (0.15 * locks).min(0.35), 11, &|n| if says("from an ally") { format!("Frees an ally from {n}’s crowd control") }
                 else if says("removes all crowd control") { format!("Frees you from {n}’s crowd control") } else { format!("Shortens {n}’s crowd control") }); }
             if tag("Slow") && mine.range >= 400.0 { hit(who(&|e| e.c.range < 300.0), 0.25, 12, &|n| format!("Keeps {n} at a distance")); }
@@ -316,7 +400,7 @@ pub fn counter_items(s: &Statics, me: &Fighter, enemies: &[Fighter], used_by: &H
     let mut out: Vec<(usize, Buy)> = vec![];
     for again in [false, true] { for (_, i, hits) in &ranked {
         if out.len() == 3 || out.iter().any(|o| o.1.item == i.id) { continue; }
-        if let Some(h) = hits.iter().find(|h| again || !out.iter().any(|o| o.0 == h.1)) { out.push((h.1, Buy { item: i.id, gold: i.gold, why: h.2.clone() })); }
+        if let Some(h) = hits.iter().find(|h| again || !out.iter().any(|o| o.0 == h.1)) { out.push((h.1, Buy { item: i.id, gold: i.gold, why: h.2.clone(), boots: false })); }
     } }
     (Some(threat), out.into_iter().map(|o| o.1).collect())
 }
@@ -514,20 +598,27 @@ pub fn style_lanes(styles: &[crate::opgg::Style]) -> Vec<&'static str> {
     out
 }
 
-/// Builds as pages in League's own shop. The first of `builds` is the usual one for this mode. The others are the same champion
-/// in other lanes or modes. Every item is one that players really buy on the champion; where a style has at least three such items,
-/// it gets a page of its own. Up to four pages: other styles first, and then the same style with other items.
-pub fn item_sets(s: &Statics, champ: i64, builds: &[Build], map: i64, mayhem: bool) -> Vec<serde_json::Value> {
-    let (Some(c), Some(main)) = (s.champs.get(&champ), builds.first()) else { return vec![] };
-    let ok = |i: &i64| s.items.get(i).is_some_and(|x| x.maps.contains(&map));
-    let done = |i: &i64| ok(i) && s.items[i].finished;
-    let clash = |a: i64, b: i64| a == b || (s.items[&a].boots && s.items[&b].boots) || ONE_OF.iter().any(|g| g.contains(&s.items[&a].name.as_str()) && g.contains(&s.items[&b].name.as_str()));
-    // What this mode buys counts most.
+/// One way to build a champion, such as "Crit" or "AP / Tank". Each is a page in League's own shop.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Way { pub name: String, /** in the order you buy them */ pub items: Vec<i64> }
+
+/// The finished items players buy on the champion, most bought first. What this mode buys counts most.
+fn popular(s: &Statics, builds: &[Build], map: i64) -> Vec<i64> {
     let mut used: HashMap<i64, f64> = HashMap::new();
-    for (n, b) in builds.iter().enumerate() { for (i, u) in b.used.iter().filter(|u| done(u.0) && *u.1 >= 0.01) { let x = used.entry(*i).or_default(); *x = x.max(if n == 0 { *u } else { u * 0.5 }); } }
-    let mut popular: Vec<(i64, f64)> = used.into_iter().collect();
-    popular.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    let popular: Vec<i64> = popular.into_iter().map(|x| x.0).collect();
+    for (n, b) in builds.iter().enumerate() { for (i, u) in b.used.iter().filter(|u| s.items.get(u.0).is_some_and(|x| x.finished && x.maps.contains(&map)) && *u.1 >= 0.01) { let x = used.entry(*i).or_default(); *x = x.max(if n == 0 { *u } else { u * 0.5 }); } }
+    let mut v: Vec<(i64, f64)> = used.into_iter().collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    v.into_iter().map(|x| x.0).collect()
+}
+
+/// The ways to build a champion, the usual one first. The first of `builds` is that of this mode. The others are the same champion
+/// in other lanes or modes. Every item is one that players really buy on the champion; where a style has at least three such items,
+/// it is a way of its own. Up to four: other styles first, and then the same style with other items.
+pub fn ways(s: &Statics, builds: &[Build], map: i64) -> Vec<Way> {
+    let Some(main) = builds.first() else { return vec![] };
+    let done = |i: &i64| s.items.get(i).is_some_and(|x| x.finished && x.maps.contains(&map));
+    let clash = |a: i64, b: i64| a == b || (s.items[&a].boots && s.items[&b].boots) || ONE_OF.iter().any(|g| g.contains(&s.items[&a].name.as_str()) && g.contains(&s.items[&b].name.as_str()));
+    let popular = popular(s, builds, map);
     let fill = |mut v: Vec<i64>, more: &[i64]| { for &i in more { if v.len() < 6 && !v.iter().any(|x| clash(*x, i)) { v.push(i); } } v };
 
     let core: Vec<i64> = main.items.iter().copied().filter(done).collect();
@@ -550,8 +641,9 @@ pub fn item_sets(s: &Statics, champ: i64, builds: &[Build], map: i64, mayhem: bo
         let name = if own.len() > 3 || usual.contains('/') || usual == k { k.to_string() } else { format!("{k} / {usual}") };
         all.push((name, fill(v, &core)));
     }
-    let mut seen: Vec<String> = vec![];
-    all.retain(|x| !seen.contains(&x.0) && { seen.push(x.0.clone()); true });
+    // The same six items under another name are no other build.
+    let mut seen: Vec<(String, Vec<i64>)> = vec![];
+    all.retain(|x| { let mut v = x.1.clone(); v.sort_unstable(); let new = !seen.iter().any(|y| y.0 == x.0 || y.1 == v); seen.push((x.0.clone(), v)); new });
     all.truncate(4);
     // Two ways to be a tank are two builds as well, when at least two big items differ. The first item that is new gives the name.
     for (name, items) in same {
@@ -559,14 +651,58 @@ pub fn item_sets(s: &Statics, champ: i64, builds: &[Build], map: i64, mayhem: bo
         if all.len() >= 4 || all.iter().any(|a| big(&a.1).iter().filter(|i| items.contains(i)).count() > 3) { continue; }
         if let Some(new) = big(&items).into_iter().find(|i| !all.iter().any(|a| a.1.contains(i))) { all.push((format!("{} {name}", s.items[&new].name), items)); }
     }
+    all.into_iter().map(|(name, items)| Way { name, items }).collect()
+}
 
+/// From so many games on, the items bought against one opponent say what players build. The stats count far fewer games for items than for the matchup itself:
+/// 232 of the 2,961 between Sion and Darius on 27 December 2026.
+const MET: i64 = 200;
+/// Which way comes first, and why. `used` is what the champion usually buys, `lane` your opponent with what is bought against them, and `enemies` are those known so far, out of `team`.
+///
+/// It goes by the only two things that hold up. One is what players build against this very opponent. The other is whether the armor or magic resist in it
+/// fits the enemies: in 140,000 builds with either of them, from ranked games around patch 26.1, magic resist instead of armor on one item won 1.1 points more for every
+/// enemy with magic damage (give or take 0.4). Whether crit, lethality, AP or tank wins more didn't depend on the enemies there, so no reason ever says so.
+pub fn best_way(s: &Statics, ways: &[Way], used: &HashMap<i64, f64>, lane: Option<(&Lane, &Champ)>, enemies: &[&Champ], team: usize) -> (usize, String) {
+    let Some(usual) = ways.first() else { return (0, String::new()) };
+    let lane = lane.filter(|l| l.0.games >= MET);
+    let used = lane.map_or(used, |l| &l.0.used);
+    // How often the items are bought that only the first of two ways has.
+    let bought = |a: &Way, b: &Way| { let v: Vec<f64> = a.items.iter().filter(|i| !b.items.contains(i) && s.items.get(i).is_some_and(|i| !i.boots)).map(|i| used.get(i).copied().unwrap_or(0.0)).collect(); v.iter().sum::<f64>() / v.len().max(1) as f64 };
+    // One that nobody is known to buy never goes first by itself, whoever the enemies are. And without an opponent the usual way is never the less popular one, whatever single items say.
+    let liked = |w: &Way| { let x = bought(w, usual) / bought(usual, w).max(0.005); if lane.is_some() { x } else { x.min(1.0) } };
+    // Nearly half of all champions deal magic damage, so that is what to expect from those who aren't known yet.
+    // What is bought against your opponent already has their damage in it, so they don't count once more.
+    let magic = enemies.iter().filter(|c| lane.is_none_or(|l| l.1.id != c.id)).map(|c| if magical(c) { 1.0 } else { 0.0 } - 0.46).sum::<f64>();
+    let guard = |w: &Way| w.items.iter().filter_map(|i| s.items.get(i)).filter(|i| !i.boots).map(|i| { let has = |t: &str| i.tags.iter().any(|x| x == t) as i64 as f64; has("SpellBlock") - has("Armor") }).sum::<f64>();
+    // One item from armor to magic resist changes `guard` by two, so with a push of 0.2 every enemy counts 0.4 for those 1.1 points. Boots get 1.2 for some 3 points.
+    let score = |n: usize, push: f64| if n == 0 { 1.0 } else { liked(&ways[n]) * (push * magic * (guard(&ways[n]) - guard(usual))).exp() };
+    // Our own margin, so that two that are about as good don't change places for nothing.
+    let first = |push: f64| (1..ways.len()).fold(0, |a, n| if score(n, push) > score(a, push) * 1.05 { n } else { a });
+    let (at, plain) = (first(0.2), first(0.0));
+    let why = if at != plain {
+        // The enemies decided it, and more of them deal this kind than usual.
+        let v: Vec<&&Champ> = enemies.iter().filter(|c| magical(c) == (magic > 0.0)).collect();
+        let deal = if magic > 0.0 { "magic" } else { "physical" };
+        if let [one] = v[..] { format!("{} deals {deal} damage", one.name) } else { many(v.len(), team, deal) }
+    } else if let Some((_, foe)) = lane { format!("The usual build against {}", foe.name) } else { "The usual build".into() };
+    (at, why)
+}
+
+/// The ways as pages in League's own shop, with the one at `top` first. `builds` are those the ways came from.
+pub fn item_sets(s: &Statics, champ: i64, ways: &[Way], top: usize, builds: &[Build], map: i64, mayhem: bool) -> Vec<serde_json::Value> {
+    let (Some(c), Some(main)) = (s.champs.get(&champ), builds.first()) else { return vec![] };
+    let ok = |i: &i64| s.items.get(i).is_some_and(|x| x.maps.contains(&map));
+    let popular = popular(s, builds, map);
     let block = |name: &str, ids: Vec<i64>, stack: bool| {
         // Two potions are one square with a 2 on it.
         let mut items: Vec<(i64, i64)> = vec![];
         for i in ids { match items.iter_mut().find(|x| stack && x.0 == i) { Some(x) => x.1 += 1, None => items.push((i, 1)) } }
         (!items.is_empty()).then(|| serde_json::json!({ "type": name, "hideIfSummonerSpell": "", "showIfSummonerSpell": "", "items": items.iter().map(|(i, n)| serde_json::json!({ "id": i.to_string(), "count": n })).collect::<Vec<_>>() }))
     };
-    all.into_iter().enumerate().map(|(n, (name, items))| {
+    let mut pages: Vec<usize> = (0..ways.len()).collect();
+    pages.sort_by_key(|n| *n != top);
+    pages.into_iter().enumerate().map(|(place, n)| {
+        let Way { name, items } = ways[n].clone();
         // The first two big items and the boots, each after the parts it is made of.
         let order: Vec<i64> = items.iter().take(3).flat_map(|i| {
             let mut parts: Vec<i64> = s.items[i].from.iter().copied().filter(|p| ok(p)).collect();
@@ -593,7 +729,9 @@ pub fn item_sets(s: &Statics, champ: i64, builds: &[Build], map: i64, mayhem: bo
         } else { main.start.iter().copied().filter(|i| ok(i)).collect() };
         let blocks: Vec<_> = [block("Starting Items", start, true), block("Core Build Order", order, false), block("Core Final Build", items, true),
             block("Situational Items", other, true), block("Weapon of Destiny Items", first, true)].into_iter().flatten().collect();
-        serde_json::json!({ "title": format!("{}{name} {}", crate::lcu::OURS, c.name), "uid": format!("peel-{champ}-{n}"), "type": "custom", "map": "any", "mode": "any", "startedFrom": "blank", "sortrank": n,
+        serde_json::json!({ "title": format!("{}{name} {}", crate::lcu::OURS, c.name), "uid": format!("peel-{champ}-{n}"), "type": "custom", "map": "any", "mode": "any", "startedFrom": "blank",
+            // The highest number comes first. League's client keeps nothing else about the order.
+            "sortrank": ways.len() - place,
             "associatedChampions": [champ], "associatedMaps": [map], "preferredItemSlots": [], "blocks": blocks })
     }).collect()
 }

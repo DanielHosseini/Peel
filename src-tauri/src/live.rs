@@ -5,7 +5,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, Default)]
 pub struct Player { pub champ: i64, pub ours: bool, pub me: bool, pub level: i64, pub dead: bool, pub items: Vec<i64>, pub gold: i64, pub kills: i64, pub deaths: i64, pub assists: i64, pub cs: i64, pub role: String, /** the keystone and the second tree */ pub runes: Vec<i64> }
 #[derive(Debug, Clone, Default)]
-pub struct Live { pub mode: String, pub time: f64, pub players: Vec<Player>, pub skills: [i64; 4], pub level: i64, /** known only in the last seconds */ pub won: Option<bool>,
+pub struct Live { pub mode: String, pub time: f64, pub players: Vec<Player>, pub skills: [i64; 4], pub level: i64, /** known only in the last seconds */ pub won: Option<bool>, /** the Magical Footwear rune brings your first boots at minute 12 or a little sooner, and until then you can't buy any */ pub barefoot: bool,
     /// Dragons, Barons and the like that were killed: what, when, and whether by your team. None when a minion or tower got it.
     pub kills: Vec<(&'static str, f64, Option<bool>)> }
 
@@ -25,7 +25,7 @@ pub fn parse(v: &Value, s: &Statics) -> Option<Live> {
     let all = v["allPlayers"].as_array()?;
     let is_me = |p: &Value| p["riotId"].as_str() == Some(me) || p["summonerName"].as_str() == Some(me);
     let team = all.iter().find(|p| is_me(p))?["team"].as_str()?;
-    let players = all.iter().map(|p| {
+    let players: Vec<Player> = all.iter().map(|p| {
         let raw = p["rawChampionName"].as_str().unwrap_or("").rsplit('_').next().unwrap_or("");
         let champ = s.champ_by_key(raw).or_else(|| s.champs.values().find(|c| Some(c.name.as_str()) == p["championName"].as_str())).map(|c| c.id).unwrap_or(0);
         let own = p["items"].as_array().cloned().unwrap_or_default();
@@ -45,7 +45,9 @@ pub fn parse(v: &Value, s: &Statics) -> Option<Live> {
         Some((what, e["EventTime"].as_f64()?, ours(&e["KillerName"]).or_else(|| ours(&e["Assisters"][0]))))
     }).collect();
     let (level, skills) = points(ap);
-    Some(Live { kills, mode: v["gameData"]["gameMode"].as_str().unwrap_or("").into(),
-        time: v["gameData"]["gameTime"].as_f64().unwrap_or(0.0), players, skills, level,
+    let time = v["gameData"]["gameTime"].as_f64().unwrap_or(0.0);
+    let barefoot = time < 720.0 && ap["fullRunes"]["generalRunes"].as_array().into_iter().flatten().any(|r| r["id"] == 8304) && !players.iter().any(|p| p.me && p.items.iter().any(|i| s.items.get(i).is_some_and(|i| i.boots)));
+    Some(Live { barefoot, kills, mode: v["gameData"]["gameMode"].as_str().unwrap_or("").into(),
+        time, players, skills, level,
         won: v["events"]["Events"].as_array().into_iter().flatten().find(|e| e["EventName"] == "GameEnd").and_then(|e| e["Result"].as_str()).map(|r| r == "Win") })
 }

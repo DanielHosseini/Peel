@@ -1,11 +1,12 @@
 //! The League client's own local interface. Reads champion select, and writes by itself three things only: your summoner spells,
 //! and rune pages and shop pages whose names start with "Peel: ". Anything you made yourself is never touched.
+//! On Windows the shop pages are files in League's own folder, and they go again when the game is over.
 //! Your champion and the window mode are changed only by your own click.
 use crate::{opgg::RunePage, store::{SETS, store}};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use reqwest::Method;
-use std::{collections::HashSet, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
+use std::{collections::HashSet, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 
 /// Rune pages and item sets whose name starts like this are ours. All others belong to the player.
 pub const OURS: &str = "Peel: ";
@@ -44,16 +45,40 @@ fn lock_paths() -> Vec<PathBuf> {
     }
     v
 }
-pub fn find_lock() -> Option<Lock> { lock_paths().iter().find_map(|p| parse_lock(&std::fs::read_to_string(p).ok()?)) }
+fn found() -> Option<(PathBuf, Lock)> { lock_paths().into_iter().find_map(|p| { let l = parse_lock(&std::fs::read_to_string(&p).ok()?)?; Some((p, l)) }) }
+pub fn find_lock() -> Option<Lock> { Some(found()?.1) }
+
+/// The game lists the pages in League's folder by the names of their files. Blitz's `!!!blitz-0.json` stood above our `peel-0.json`, though ours had the higher number (seen on 27 December 2026).
+/// `!` comes before all letters and digits, and the 0 comes before Blitz's b in case signs don't count.
+const FRONT: &str = "!!!!!!0-";
+/// What the first page counts. By Riot's old guide the highest number comes first, and Blitz gives its own up to 1,000,000,000. The game doesn't seem to go by it, but it does no harm.
+const TOP: i64 = 2_000_000_000;
+/// Puts these pages into League's folder, the first one on top, and takes away the ones that aren't wanted any more. Without any, all of ours go.
+/// Only what differs is written, and nobody else's files are touched. What is in them follows Riot's old guide for developers (hextechdocs.dev/item-sets).
+pub fn fill(dir: &Path, sets: &[Value]) -> std::io::Result<()> {
+    let pages: Vec<(String, String)> = sets.iter().enumerate().map(|(n, s)| (format!("{FRONT}peel-{n}.json"),
+        json!({ "title": s["title"], "type": "custom", "map": "any", "mode": "any", "priority": true, "sortrank": TOP - n as i64, "blocks": s["blocks"] }).to_string())).collect();
+    let mut done = Ok(());
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix(FRONT).unwrap_or(&name).strip_prefix("peel-").and_then(|n| n.strip_suffix(".json")).is_some_and(|n| n.parse::<u8>().is_ok());
+        // One that another program has open doesn't keep the others there.
+        if ours && !pages.iter().any(|p| p.0 == name) { done = done.and(std::fs::remove_file(f.path())); }
+    }
+    done?;
+    if !pages.is_empty() { std::fs::create_dir_all(dir)?; }
+    for (name, text) in pages { let p = dir.join(name); if std::fs::read_to_string(&p).ok().as_ref() != Some(&text) { std::fs::write(p, text)?; } }
+    Ok(())
+}
 
 /// For the client and the game. Both use Riot's self-signed certificate. This only ever talks to 127.0.0.1, so it follows no redirect either.
 pub fn local(secs: u64) -> reqwest::Client { reqwest::Client::builder().danger_accept_invalid_certs(true).no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(secs)).build().unwrap() }
 
 #[derive(Clone)]
-pub struct Lcu { http: reqwest::Client, pub lock: Lock, /** an empty list of item sets was asked for twice */ sure: Arc<AtomicBool> }
+pub struct Lcu { http: reqwest::Client, pub lock: Lock, /** League's own folder. Kept, as another League may be opened later */ home: Option<PathBuf>, /** an empty list of item sets was asked for twice */ sure: Arc<AtomicBool> }
 
 impl Lcu {
-    pub fn new(lock: Lock) -> Self { Self { http: local(5), lock, sure: Default::default() } }
+    pub fn new(lock: Lock) -> Self { let home = found().filter(|f| f.1 == lock).and_then(|f| Some(f.0.parent()?.into())); Self { http: local(5), lock, home, sure: Default::default() } }
     fn url(&self, p: &str) -> String { format!("{}://127.0.0.1:{}{p}", self.lock.scheme, self.lock.port) }
     pub fn auth(&self) -> String { format!("Basic {}", BASE64_STANDARD.encode(format!("riot:{}", self.lock.password))) }
 
@@ -190,14 +215,42 @@ impl Lcu {
         for _ in 0..8 { if self.get(path).await.is_some_and(|v| Self::window_mode(&v) == Some(2)) { return Ok(()); } tokio::time::sleep(Duration::from_millis(200)).await; }
         Err("League kept Fullscreen. Change it in a game instead.".into())
     }
-    /// True when pages with exactly these titles of ours are in the shop. None when League did not say.
+    /// True when exactly these pages of ours are in the client's list, in this order. None when League did not say.
     pub async fn has_items(&self, sets: &[Value]) -> Option<bool> {
         let me = self.get("/lol-summoner/v1/current-summoner").await?["summonerId"].as_i64()?;
         let v = self.get(&format!("/lol-item-sets/v1/item-sets/{me}/sets")).await?;
-        let titles = |l: &[Value]| { let mut t: Vec<String> = l.iter().filter(|s| ours(&s["title"])).filter_map(|s| s["title"].as_str()).map(String::from).collect(); t.sort(); t };
-        Some(titles(v["itemSets"].as_array()?) == titles(sets))
+        let pages = |l: &[Value]| { let mut t: Vec<(i64, String)> = l.iter().filter(|s| ours(&s["title"])).filter_map(|s| Some((s["sortrank"].as_i64().unwrap_or(0), s["title"].as_str()?.into()))).collect(); t.sort(); t };
+        Some(pages(v["itemSets"].as_array()?) == pages(sets))
     }
-    /// Replace the Peel pages in the shop. League stores all item sets as one list, so the player's own go back exactly as they came.
+    /// Where the game looks for shop pages that aren't in the client's list. Only there a page can say how far up it goes: the client gives all of its pages the same low number,
+    /// so those of Blitz stood above ours. Not on a Mac, where the folder is inside League's app and macOS guards that against other programs.
+    fn shelf(&self) -> Option<PathBuf> {
+        if !cfg!(windows) { return None; }
+        let config = self.home.as_ref()?.join("Config");
+        config.is_dir().then(|| config.join("Global/Recommended"))
+    }
+    /// True when the pages are in League's folder now. Otherwise as many as possible are taken out of it.
+    fn shelve(&self, sets: &[Value]) -> bool {
+        let Some(dir) = self.shelf() else { return false };
+        let done = fill(&dir, sets).is_ok();
+        if !done { let _ = fill(&dir, &[]); }
+        done
+    }
+    /// Puts the Peel pages on top of the shop: into League's folder, or into the client's list where that doesn't work. Never both, or every page would be there twice.
+    pub async fn show_items(&self, sets: &[Value]) -> Result<(), String> {
+        if !self.shelve(sets) { return self.put_items(sets).await; }
+        if self.has_items(&[]).await == Some(false) { let _ = self.put_items(&[]).await; }
+        Ok(())
+    }
+    /// Puts them back when another app has changed something. None when there was nothing to do in the client's list.
+    pub async fn mend_items(&self, sets: &[Value]) -> Option<Result<(), String>> {
+        let list = if self.shelve(sets) { &[] } else { sets };
+        if self.has_items(list).await? { None } else { Some(self.put_items(list).await) }
+    }
+    /// The pages in League's folder show for every champion, so they go after the game. The ones in the client's list are only for the champion you played.
+    /// True when that worked, so false where the client's list is used.
+    pub fn clear_items(&self) -> bool { self.shelve(&[]) }
+    /// Replace the Peel pages in the client's list. League stores all item sets as one list, so the player's own go back exactly as they came.
     pub async fn put_items(&self, sets: &[Value]) -> Result<(), String> {
         let me = self.get("/lol-summoner/v1/current-summoner").await.and_then(|v| v["summonerId"].as_i64()).ok_or(SILENT)?;
         let path = format!("/lol-item-sets/v1/item-sets/{me}/sets");

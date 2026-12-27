@@ -227,7 +227,7 @@ fn the_old_files_move_into_the_database() {
     write("settings.json", json!({ "flash": "left" }));
     write("games-1.json", json!({ "last": "me", "all": { "me": { "games": [old, past(1)], "whole": true, "points": { "53": 9 }, "rank": "Gold IV" }, "other": { "games": [past(1)] } } }));
     write("item-sets-42.json", json!({ "itemSets": [{ "title": "Mine" }] }));
-    write("opgg-10.json", json!({ "patch": "16.24", "since": 5, "kept": tiers(7) }));
+    write(&format!("{}.json", opgg::KIND), json!({ "patch": "16.24", "since": 5, "kept": tiers(7) }));
     write("notes-1.json", json!({ "at": 3, "list": [], "read": { "patch-26-24-notes": { "at": 4 } } }));
     fs::write(d.join("statics-8.json"), "{ half").unwrap();
     for f in ["statics.json", "statics-6.json", "opgg-7.json", "my-opgg-7.json", "games-1.damaged.json", "lockfile"] { fs::write(d.join(f), "x").unwrap(); }
@@ -243,7 +243,7 @@ fn the_old_files_move_into_the_database() {
         assert_eq!((b.all.len(), me.whole, me.rank.as_str(), me.points[&53]), (2, true, "Gold IV", 9));
         assert_eq!((me.games.iter().map(|g| g.id).collect::<Vec<_>>(), me.games[0].seen.as_ref().map(|s| s.kill_share)), (vec![2, 1], Some(0.7)));
     }
-    assert_eq!(there(&d, &["settings.json", "games-1.json", "item-sets-42.json", "opgg-10.json", "notes-1.json", "statics-8.json", "statics.json", "statics-6.json", "opgg-7.json"]), [false; 9]);
+    assert_eq!(there(&d, &["settings.json", "games-1.json", "item-sets-42.json", &format!("{}.json", opgg::KIND), "notes-1.json", "statics-8.json", "statics.json", "statics-6.json", "opgg-7.json"]), [false; 9]);
     assert_eq!(there(&d, &["my-opgg-7.json", "games-1.damaged.json", "lockfile", "before-database/settings.json", "before-database/games-1.json", "before-database/item-sets-42.json"]), [true; 6]);
     // The database gets lost: your old games and settings are still there to start from.
     fs::write(d.join(store::FILE), "no database at all, but long enough to look like something").unwrap();
@@ -313,10 +313,10 @@ fn many_can_write_at_once() {
     db.put("k", "", &0);
     db.keep_only("k", |id| id.starts_with("1-"));
     assert_eq!(db.all::<i64>("k").len(), 11);
-    for kind in ["damage-0", "statics-6", "opgg-11", "notes-0", "pros-0", damage::KIND, statics::KIND, opgg::KIND, patch::KIND, pro::KIND] { db.put(kind, "x", &1); }
+    for kind in ["damage-0", "statics-6", "opgg-99", "notes-0", "pros-0", damage::KIND, statics::KIND, opgg::KIND, patch::KIND, pro::KIND] { db.put(kind, "x", &1); }
     drop(db);
     let db = Store::open(&d);
-    assert_eq!(["damage-0", "statics-6", "opgg-11", "notes-0", "pros-0", damage::KIND, statics::KIND, opgg::KIND, patch::KIND, pro::KIND, "k"].map(|k| db.all::<i64>(k).len()), [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 11], "only caches with another number go");
+    assert_eq!(["damage-0", "statics-6", "opgg-99", "notes-0", "pros-0", damage::KIND, statics::KIND, opgg::KIND, patch::KIND, pro::KIND, "k"].map(|k| db.all::<i64>(k).len()), [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 11], "only caches with another number go");
     drop(db);
     let _ = fs::remove_dir_all(d);
 }

@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::store::store;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
-pub const KIND: &str = "statics-9";
+pub const KIND: &str = "statics-10";
 
 /// Another folder for the database, for tests.
 pub fn chosen_dir() -> Option<PathBuf> { std::env::var_os("PEEL_DATA").map(PathBuf::from) }
@@ -109,10 +109,11 @@ pub fn parse_items(v: &Value) -> HashMap<i64, Item> {
         let tags = strings(&i["tags"]);
         let desc = plain(i["description"].as_str().unwrap_or(""));
         let gold = i["gold"]["total"].as_i64().unwrap_or(0);
-        let boots = tags.iter().any(|t| t == "Boots");
         // "10 Ability Haste" appears in the stat block of the description.
         // An item that only grows into another one by itself is finished. Boots made from finished boots come from a quest.
         let (into, from) = (strings(&i["into"]), strings(&i["from"]));
+        // Riot doesn't call Gunmetal Greaves boots, though they are made from Berserker's Greaves.
+        let boots = tags.iter().any(|t| t == "Boots") || from.iter().any(|x| strings(&v["data"][x]["tags"]).iter().any(|t| t == "Boots"));
         let leaf = !into.iter().any(|x| v["data"][x]["gold"]["purchasable"] == true);
         let earned = boots && from.iter().any(|x| v["data"][x]["gold"]["total"].as_i64() >= Some(900));
         let buyable = i["gold"]["purchasable"].as_bool().unwrap_or(false) && i["requiredAlly"].is_null() && i["requiredChampion"].is_null();

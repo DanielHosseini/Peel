@@ -45,6 +45,8 @@ fn get_statics() -> Option<Value> {
 }
 #[tauri::command]
 async fn choose_rune(index: usize) { if let Some(e) = ENGINE.get() { e.choose_rune(index).await } }
+#[tauri::command]
+async fn choose_way(champ: i64, name: String) { if let Some(e) = ENGINE.get() { e.choose_way(champ, &name).await } }
 /// You clicked a champion in ARAM or among the suggested picks.
 #[tauri::command]
 async fn take_champion(champ: i64) -> Result<(), String> { engine()?.take(champ).await }
@@ -140,6 +142,8 @@ pub fn made(path: &std::path::Path) -> Option<std::time::SystemTime> { std::fs::
 /// True when another version has taken this program's place since it started. A missing file is not a new version.
 pub fn replaced(path: &std::path::Path, then: Option<std::time::SystemTime>) -> bool { matches!((then, made(path)), (Some(a), Some(b)) if a != b) }
 
+/// For good. A restart doesn't come by here, as the next Peel looks after what this one has put into League's folder.
+fn quit(app: &tauri::AppHandle) { if let Some(e) = ENGINE.get() { tauri::async_runtime::block_on(e.leave()); } app.exit(0); }
 fn show_main(app: &tauri::AppHandle) { if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.show(); let _ = w.set_focus(); } }
 
 pub fn run() {
@@ -162,8 +166,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|_, _, ev| {
             if ev.state() == ShortcutState::Pressed { if let Some(e) = ENGINE.get() { e.press(); } }
         }).build())
-        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, take_champion, go_borderless, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
-        .on_window_event(|w, ev| if let tauri::WindowEvent::CloseRequested { api, .. } = ev { api.prevent_close(); if w.label() == "main" && !settings().close_to_tray { w.app_handle().exit(0); return; } let _ = w.hide(); #[cfg(windows)] if let Ok(h) = w.hwnd() { vision::hide(h.0 as _); } })
+        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, choose_way, take_champion, go_borderless, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
+        .on_window_event(|w, ev| if let tauri::WindowEvent::CloseRequested { api, .. } = ev { api.prevent_close(); if w.label() == "main" && !settings().close_to_tray { quit(w.app_handle()); return; } let _ = w.hide(); #[cfg(windows)] if let Ok(h) = w.hwnd() { vision::hide(h.0 as _); } })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             mac::stay_awake();
@@ -182,7 +186,7 @@ pub fn run() {
             }
             let menu = Menu::with_items(app, &[&MenuItem::with_id(app, "open", "Open Peel", true, None::<&str>)?, &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?])?;
             TrayIconBuilder::new().icon(app.default_window_icon().unwrap().clone()).tooltip("Peel").menu(&menu).show_menu_on_left_click(false)
-                .on_menu_event(|app, e| match e.id.as_ref() { "open" => show_main(app), "quit" => app.exit(0), _ => {} })
+                .on_menu_event(|app, e| match e.id.as_ref() { "open" => show_main(app), "quit" => quit(app), _ => {} })
                 .on_tray_icon_event(|t, e| if let TrayIconEvent::Click { button: MouseButton::Left, .. } = e { show_main(t.app_handle()) })
                 .build(app)?;
             let h = app.handle().clone();

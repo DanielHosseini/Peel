@@ -14,7 +14,7 @@
   let tab = $state(tabs.find((t) => t[0] === asked)?.[0] ?? tabs[0][0]);
 
   const overlay: [Kind & Switch, string, string][] = [
-    ["items", "Counter items", "Three items that help against the strongest player on their team."],
+    ["items", "Counter items", "Three items that help against the enemies in this game. Until you have boots, the best pair comes first."],
     ["details", "More details while you’re dead", "Shows why each item helps, everyone’s rank and win rate, and who’s ahead in item gold. Opens when you die and closes when you respawn."],
     ["skill", "Next ability", "Tells you which ability to level up as soon as you can."],
     ["bench", "Live benchmark", "Your item gold lead with a small chart, and your minions and kills next to your lane opponent’s. In ARAM it’s deaths instead of minions, next to their team’s average. Starts at minute three."],
@@ -110,7 +110,7 @@
       <ul class="cards">
         <li class="card">{@render card("bestPick", "bestPick", "Best champion in ARAM", "Shows you which champion to take, on your cards and on the bench in League’s own window. You also see how often the others win, and their tier in Mayhem.")}</li>
         <li class="card">{@render card("runes", "autoRunes", "Set my runes", "Adds up to three rune pages, all with names that start with Peel, and picks the best one. You can switch between them in the app or in League. Your own pages aren’t touched.")}</li>
-        <li class="card">{@render card("itemSets", "itemSets", "Builds in League’s shop", "Adds up to four builds, all with names that start with Peel. Your own item sets aren’t touched.")}</li>
+        <li class="card">{@render card("itemSets", "itemSets", "Builds in League’s shop", "Adds up to four builds, with the best one first. Pick another one after you lock in and it goes first instead. Your own item sets aren’t touched.")}</li>
         <li class="card">
           {@render card("spells", "spells", "Set my summoner spells", "Picks the ones most players take on your champion, in your lane if you have one, and tells you when it switches them. If you’ve picked your own, Peel leaves them alone.")}
           <div class="extra">

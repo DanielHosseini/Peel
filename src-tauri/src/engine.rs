@@ -41,8 +41,10 @@ pub struct Select {
     pub step: String, pub ends_at: i64, pub role: String, pub champ: i64,
     pub picks: Vec<Pick>, /** for your lane */ pub bans: Vec<Ban>, /** against the other lanes */ pub team_bans: Vec<Ban>, pub runes: Vec<RuneChoice>, pub rune: usize,
     /// saving, saved, off, yours, nothing, or a sentence when there is more to say
-    pub rune_state: String, pub build: Vec<i64>,
-    /// The build is a page in League's shop: empty, saved, or a sentence saying what went wrong.
+    pub rune_state: String,
+    /// The ways to build your champion, the one on top of League's shop, and why it is that one. Without a reason it was your choice.
+    pub ways: Vec<Way>, pub way: usize, pub way_why: String,
+    /// They are pages in League's shop: empty, saved, or a sentence saying what went wrong.
     pub shop: String,
     /// Your summoner spells, and who chose them: set, yours, or a sentence saying what went wrong.
     pub spells: [i64; 2], pub spell_state: String, /** for a moment after Peel switched them */ pub spell_note: Option<SpellNote>,
@@ -61,6 +63,17 @@ impl Select {
     fn keep(&mut self, mine: RuneChoice) {
         self.rune = self.runes.iter().position(|r| r.page.perks[0] == mine.page.perks[0]).unwrap_or_else(|| { self.runes.truncate(2); self.runes.push(mine.clone()); self.runes.len() - 1 });
         self.runes[self.rune] = mine;
+    }
+    /// The same for the build you picked.
+    fn keep_way(&mut self, mine: Way) {
+        // A name can go by what else is in the list, so the same items are the same build too.
+        let same = |w: &Way| w.items == mine.items || w.name == mine.name;
+        let at = self.ways.iter().position(same);
+        self.ways.retain(|w| !same(w));
+        self.ways.truncate(3);
+        self.way = at.unwrap_or(3).min(self.ways.len());
+        self.ways.insert(self.way, mine);
+        self.way_why.clear();
     }
 }
 /// The rune pages that Peel put into League, the one in use, and what was said about it.
@@ -129,7 +142,7 @@ pub struct Engine<R: Runtime = Wry> {
     pub state: Mutex<State>, screen: Mutex<Screen>, pub settings: RwLock<Settings>, pub client: RwLock<Option<Lcu>>,
     queue: Mutex<i64>, /** League's own name for the mode, None until it said so */ kind: Mutex<Option<String>>, /** the spells it offers there, None when it doesn't say */ offered: Mutex<Option<HashSet<i64>>>, /** whose last games these are, and the games as the client lists them */ history: RwLock<(String, Value)>, game_id: Mutex<i64>, /** the last game seen being played, before this champion select */ last_game: AtomicI64, /** the number of this champion select, 0 when the client gave none */ drafting: AtomicI64, /** ARAM: the champions on your cards, also after you picked one */ cards: RwLock<Vec<i64>>, pause: Mutex<lcu::Pause>, /** goes up with every look at it, as only the last one has to be followed by another */ pause_run: AtomicU64, pickable: RwLock<HashSet<i64>>, draft: Mutex<Option<lcu::Draft>>,
     /// The page you picked for a champion, here or in League, the pages now in League, Riot's own suggestions, and the page in use when champion select began.
-    chosen: Mutex<HashMap<i64, RuneChoice>>, put: Mutex<Option<Put>>, suggested: Mutex<HashMap<(i64, String, i64), Vec<RunePage>>>, start: Mutex<Value>,
+    chosen: Mutex<HashMap<i64, RuneChoice>>, /** the build you picked for a champion */ built: Mutex<HashMap<i64, Way>>, put: Mutex<Option<Put>>, suggested: Mutex<HashMap<(i64, String, i64), Vec<RunePage>>>, start: Mutex<Value>,
     /// You took over the runes yourself in League, for this champion select.
     yours: Mutex<bool>, saving: tokio::sync::Mutex<()>,
     spells: tokio::sync::Mutex<advise::SpellHand>,
@@ -186,7 +199,7 @@ impl<R: Runtime> Engine<R> {
         let stats = Opgg::new(&s.version);
         Arc::new(Self {
             app, now: RwLock::new(Arc::new(s)), look: Default::default(), stats, state: Mutex::new(state), screen: Default::default(), settings: RwLock::new(Settings::load()), client: RwLock::new(None), queue: Mutex::new(0), began: Default::default(), pressed: Default::default(), kind: Default::default(), offered: Default::default(),
-            history: Default::default(), game_id: Default::default(), last_game: Default::default(), drafting: Default::default(), cards: Default::default(), pause: Default::default(), pause_run: Default::default(), pickable: Default::default(), draft: Default::default(), chosen: Default::default(), put: Default::default(),
+            history: Default::default(), game_id: Default::default(), last_game: Default::default(), drafting: Default::default(), cards: Default::default(), pause: Default::default(), pause_run: Default::default(), pickable: Default::default(), draft: Default::default(), chosen: Default::default(), built: Default::default(), put: Default::default(),
             suggested: Default::default(), start: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
         })
     }
@@ -216,8 +229,13 @@ impl<R: Runtime> Engine<R> {
         let (overlay, marks) = { let s = self.settings.read().unwrap(); (!old.overlay && s.overlay, !old.best_pick && s.best_pick) };
         self.update(|s| if overlay || marks && s.phase == "select" { s.show_all(); });
         if !old.players && players && on { let c = self.client.read().unwrap().clone(); if let Some(c) = c { self.meet(&c); } }
+        let off = old.item_sets && !self.settings.read().unwrap().item_sets && *self.told.lock().unwrap() == "select";
         // Runes, builds and spells are set while the draft is drawn. Without a draft this does nothing.
-        let e = self.clone(); tauri::async_runtime::spawn(async move { e.compose().await });
+        let e = self.clone(); tauri::async_runtime::spawn(async move {
+            // Nobody would change the pages in League's folder after a swap, and you can't delete them in League.
+            if off { let c = e.client.read().unwrap().clone(); if let Some(c) = c { e.clear_shop(&c).await; } }
+            e.compose().await
+        });
     }
     /// Fetch what is missing without holding anything up. The draft is drawn again as each answer lands.
     fn want(self: &Arc<Self>, wants: Vec<Want>) {
@@ -599,7 +617,8 @@ impl<R: Runtime> Engine<R> {
             if self.drafting.swap(id, SeqCst) != id || id == 0 {
                 *self.put.lock().unwrap() = None;
                 *self.start.lock().unwrap() = c.get(lcu::PAGE_IN_USE).await.unwrap_or_default();
-                *self.shop.lock().await = None;
+                // Also what was left behind when Peel closed in the middle of a game, as Arena and League Classic get no pages that would take its place.
+                self.clear_shop(c).await;
                 // Peel may have been restarted in the middle of it, and League too. Then it says something else first, but what was kept still counts.
                 let own = store().get::<Value>(DRAFT, "").filter(|d| id != 0 && d["id"] == id).unwrap_or_default();
                 let mut hand = if late || !own.is_null() { SpellHand::join(own["spells"] == true, serde_json::from_value(own["set"].clone()).ok()) } else { Default::default() };
@@ -607,6 +626,7 @@ impl<R: Runtime> Engine<R> {
                 *self.spells.lock().await = hand;
                 *self.yours.lock().unwrap() = own["runes"] == true;
                 self.chosen.lock().unwrap().clear();
+                self.built.lock().unwrap().clear();
             }
             self.want(vec![Want::Tiers]);
             self.guard_shop(c);
@@ -632,6 +652,8 @@ impl<R: Runtime> Engine<R> {
             if !matches!(phase, "select" | "loading" | "game") { s.select = None; }
             if !matches!(phase, "loading" | "game") { s.game = None; s.lobby = None; s.show_all(); }
         });
+        // With the game still open, only League's client has started again. And its first word after a crash is "None", though you may get back into that game.
+        if !matches!(phase, "select" | "loading" | "game") && (phase != "idle" || !(late && p == "None") && !vision::game_open()) { self.clear_shop(c).await; }
         if phase == "select" {
             if let Some(w) = self.app.get_webview_window("main") {
                 let (pop, second) = { let s = self.settings.read().unwrap(); (s.pop_up, s.second_screen) };
@@ -804,7 +826,18 @@ impl<R: Runtime> Engine<R> {
             let b = st.build(&wb);
             need.push(wb.clone());
             let lane = if foe > 0 { need.push(wl.clone()); st.lane(&wl) } else { None };
-            if let Some(b) = &b { sel.build = b.items.clone(); }
+            if let Some(b) = &b {
+                let shop = self.settings.read().unwrap().item_sets;
+                sel.ways = advise::ways(&s, &self.builds(&wb, champ), map);
+                let enemies: Vec<&Champ> = d.enemies.iter().filter_map(|x| s.champs.get(&x.champ)).collect();
+                (sel.way, sel.way_why) = advise::best_way(&s, &sel.ways, &b.used, lane.as_ref().zip(s.champs.get(&foe)), &enemies, d.enemies.len());
+                // Until the numbers about a new opponent are in, what was first stays first, or the shop would be turned over twice.
+                if foe > 0 && st.waiting(&wl) && let Some(o) = &self.state.lock().unwrap().select && o.champ == champ
+                    && let Some(at) = o.ways.get(o.way).and_then(|o| sel.ways.iter().position(|w| w.name == o.name)) { (sel.way, sel.way_why) = (at, o.way_why.clone()); }
+                // Without pages in the shop there is nothing to choose.
+                if !shop && !sel.ways.is_empty() { sel.ways = vec![sel.ways.swap_remove(sel.way)]; sel.way = 0; }
+                if let Some(mine) = self.built.lock().unwrap().get(&champ).filter(|_| shop) { sel.keep_way(mine.clone()); }
+            }
 
             sel.tip = lane.as_ref().map(|l| l.tip.clone()).unwrap_or_default();
             // Hold the rune page back until the statistics are in, so it is not set twice.
@@ -936,21 +969,43 @@ impl<R: Runtime> Engine<R> {
         lanes.iter().map(|l| Want::build(false, l.1, champ)).chain([Want::build(true, "", champ)]).filter(|w| w != main).collect()
     }
 
-    /// Put the builds into League's shop, again only when they change.
+    /// What is known of these so far, the usual one first.
+    fn builds(&self, main: &Want, champ: i64) -> Vec<opgg::Build> {
+        let Some(b) = self.stats.build(main) else { return vec![] };
+        [b].into_iter().chain(self.other_builds(main, champ).iter().filter_map(|w| self.stats.build(w))).collect()
+    }
+
+    /// Put the builds into League's shop, again only when they change or another one goes first.
     async fn save_shop(&self, champ: i64, w: Want, map: i64) {
         let mut done = self.shop.lock().await;
-        // A swap may have happened while waiting for the turn.
-        if self.state.lock().unwrap().select.as_ref().map(|s| s.champ) != Some(champ) { return; }
-        let (Some(b), Some(c)) = (self.stats.build(&w), self.client.read().unwrap().clone()) else { return };
-        let builds: Vec<_> = [b].into_iter().chain(self.other_builds(&w, champ).iter().filter_map(|w| self.stats.build(w))).collect();
-        let sets = advise::item_sets(&self.s(), champ, &builds, map, self.stats_mode().0 == "mayhem");
-        if sets.is_empty() { return; }
+        // A swap or another click may have happened while waiting for the turn, or you turned the pages off.
+        if !self.settings.read().unwrap().item_sets { return; }
+        let Some((ways, way)) = self.state.lock().unwrap().select.as_ref().filter(|s| s.champ == champ).map(|s| (s.ways.clone(), s.way)) else { return };
+        let Some(c) = self.client.read().unwrap().clone() else { return };
+        let sets = advise::item_sets(&self.s(), champ, &ways, way, &self.builds(&w, champ), map, self.stats_mode().0 == "mayhem");
+        // Nothing is known for this champion yet. In League's folder the pages of the one before would show for it too.
+        if sets.is_empty() { if done.as_ref().is_some_and(|d| d.0 != champ) { *done = None; c.clear_items(); } return; }
         // Remembered either way: a refusal is shown and not repeated on every change in the draft.
-        if !done.as_ref().is_some_and(|d| d.0 == champ && d.1 == sets) { let r = c.put_items(&sets).await; *done = Some((champ, sets, r.err().unwrap_or("saved".into()))); }
+        if !done.as_ref().is_some_and(|d| d.0 == champ && d.1 == sets) { let r = c.show_items(&sets).await; *done = Some((champ, sets, r.err().unwrap_or("saved".into()))); }
         self.tell_shop(&done);
     }
 
-    fn tell_shop(&self, done: &Option<(i64, Vec<Value>, String)>) { if let Some((champ, _, said)) = done { self.update(|s| if let Some(x) = &mut s.select { if x.champ == *champ { x.shop = said.clone(); } }); } }
+    async fn clear_shop(&self, c: &Lcu) { let mut done = self.shop.lock().await; *done = None; c.clear_items(); }
+    /// Peel closes, and nobody would take the pages out of League's folder any more, where they show for every champion.
+    /// In champion select they move to the client's list, which keeps them to yours. On the loading screen the game may still have to read them, so there they stay until Peel runs again.
+    pub async fn leave(&self) {
+        let Some(c) = self.client.read().unwrap().clone() else { return };
+        let phase = self.told.lock().unwrap().clone();
+        if phase == "loading" || phase == "game" && self.state.lock().unwrap().game.is_none() { return; }
+        // League may not answer, and you want to be done.
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut done = self.shop.lock().await;
+            if c.clear_items() && phase == "select" && let Some((_, sets, _)) = done.take() { let _ = c.put_items(&sets).await; }
+        }).await;
+    }
+
+    /// After champion select it doesn't replace a word about a click that came too late.
+    fn tell_shop(&self, done: &Option<(i64, Vec<Value>, String)>) { if let Some((champ, _, said)) = done { self.update(|s| if let Some(x) = &mut s.select { if x.champ == *champ && (s.phase == "select" || x.shop.is_empty()) { x.shop = said.clone(); } }); } }
 
     /// Other apps rewrite the same list and can bring back an older one, with our pages for a champion you no longer have.
     /// So look now and then until the game runs, and put ours back.
@@ -962,13 +1017,13 @@ impl<R: Runtime> Engine<R> {
             for _ in 0..600 {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 if e.shop_run.load(SeqCst) != run || fixes >= 10 || !matches!(e.told.lock().unwrap().as_str(), "select" | "loading" | "game") || e.state.lock().unwrap().game.is_some() { return; }
-                // Turned off meanwhile: then what is in the shop is up to you.
+                // Turned off meanwhile: then what is in the client's list is up to you.
                 if !e.settings.read().unwrap().item_sets { continue; }
                 let mut done = e.shop.lock().await;
                 let Some((_, sets, said)) = done.as_mut() else { continue };
-                if c.has_items(sets).await == Some(false) {
+                if let Some(r) = c.mend_items(sets).await {
                     fixes += 1;
-                    if c.put_items(sets).await.is_ok() { *said = "saved".into(); e.tell_shop(&done); }
+                    if r.is_ok() { *said = "saved".into(); e.tell_shop(&done); }
                 }
             }
         });
@@ -1053,6 +1108,21 @@ impl<R: Runtime> Engine<R> {
         self.chosen.lock().unwrap().insert(champ, page);
         drop(one);
         self.save_runes(true).await;
+    }
+
+    /// You picked one of the builds: it goes on top of League's shop and stays there, whoever the enemies are.
+    /// By champion and name, as another build or champion may stand in that place by the time the click is here.
+    pub async fn choose_way(self: &Arc<Self>, champ: i64, name: &str) {
+        let one = self.composing.lock().await;
+        let mut mine = None;
+        self.update(|s| if let Some(x) = s.select.as_mut().filter(|x| x.champ == champ) {
+            if s.phase != "select" { x.shop = "Champion select is over, so your shop stays as it is".into(); }
+            else if let Some(w) = x.ways.iter().find(|w| w.name == name).cloned() { mine = Some(w.clone()); x.keep_way(w); x.shop.clear(); }
+        });
+        let Some(way) = mine else { return };
+        self.built.lock().unwrap().insert(champ, way);
+        drop(one);
+        self.compose().await;
     }
 
     // ---- After the game ----
@@ -1218,10 +1288,17 @@ impl<R: Runtime> Engine<R> {
                 else if !quiet && me.champ > 0 { self.want([Some(wb.clone()), wl.clone()].into_iter().flatten().collect()); }
                 if mode == "mayhem" && me.champ > 0 { self.want(vec![Want::Cards(me.champ)]); }
                 let build = self.stats.build(&wb).filter(|_| !quiet).unwrap_or_default();
-                let used = wl.and_then(|w| self.stats.lane(&w)).map(|l| l.used).filter(|u| u.len() >= 20).unwrap_or(build.used);
+                let lane = wl.and_then(|w| self.stats.lane(&w)).map(|l| l.used).filter(|u| u.len() >= 20);
                 let f = |p: &live::Player| Fighter { champ: p.champ, items: p.items.clone(), level: p.level, kills: p.kills, deaths: p.deaths, gold: p.gold, alone: p.me && ours.len() == 1 };
                 let foes: Vec<Fighter> = l.players.iter().filter(|p| !p.ours).map(f).collect();
-                let (threat, buys) = if quiet { (None, vec![]) } else { advise::counter_items(&self.s(), &f(me), &foes, &used, map) };
+                // The build you picked counts as what you buy, whatever most players do.
+                let mut used = lane.clone().unwrap_or(build.used.clone());
+                if let Some(w) = self.built.lock().unwrap().get(&me.champ) { for i in &w.items { let u = used.entry(*i).or_default(); *u = u.max(0.5); } }
+                let (threat, mut buys) = if quiet { (None, vec![]) } else { advise::counter_items(&self.s(), &f(me), &foes, &used, map) };
+                // Boots come first, as you buy them early. Once you have a pair, their places go to other items.
+                // Mayhem has no runes, whatever the game says.
+                let shoes = if quiet || l.barefoot && mode != "mayhem" { vec![] } else { advise::boots(&self.s(), &f(me), &foes, &build.used, lane.as_ref(), foe.map_or(0, |f| f.champ), map) };
+                buys.truncate(3 - shoes.len()); buys.splice(0..0, shoes);
                 let in_aram = matches!(mode, "aram" | "mayhem");
                 let set = self.settings.read().unwrap().clone();
                 let rivals: Vec<&live::Player> = match foe { Some(f) => vec![f], None => theirs.iter().map(|p| p.0).collect() };

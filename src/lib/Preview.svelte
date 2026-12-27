@@ -20,7 +20,7 @@
   {#if peel.statics}
     <div class="on {kind}">
       {#if kind === "items"}
-        <ul class="panel">{#each [3143, 3110, 3075] as i (i)}<li><img src={peel.itemIcon(i)} alt="" /></li>{/each}</ul>
+        <ul class="panel">{#each [3047, 3143, 3110] as i (i)}<li><img src={peel.itemIcon(i)} alt="" /></li>{/each}</ul>
       {:else if kind === "skill"}<p class="panel level">Level <b>Q</b></p>
       {:else if kind === "bench"}<div class="panel"><Benchmark rows={bench} rival={122} trend={[0, 40, -120, -260, -180, 90, 60, 380, 520, 460, 790, 1040]} /></div>
       {:else if kind === "objectives"}<p class="panel soon"><img src={spawnIcon("Baron")} alt="" /><span><strong>Baron</strong> in <b>12s</b></span></p>

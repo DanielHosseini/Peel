@@ -107,6 +107,9 @@
     return [a.won === null ? "Good game" : a.won ? "Victory" : "Defeat", `${a.kda.join(" / ")} on ${peel.name(a.champ)}${lane}.`];
   }
   const runeNote = $derived(!sel ? "" : ({ saved: "Set in League", saving: "Setting in League", off: "Pick one to set it in League", yours: "Your own page is active, so it stays", nothing: "" } as Record<string, string>)[sel.runeState] ?? sel.runeState);
+  /** Why this build is on top in League's shop, or what went wrong there. */
+  const wayNote = $derived(!sel ? "" : sel.shop !== "saved" ? sel.shop || sel.wayWhy : !sel.ways.length ? "" : !sel.wayWhy ? "You picked this one, so it’s first in your shop"
+    : sel.ways.length > 1 ? `${sel.wayWhy}, so it’s first in your shop` : `${sel.wayWhy} is in your shop`);
   const me = $derived(game?.allies.find((a) => a.me)?.champ ?? 0);
   /** Why there is nothing to suggest in this mode at all. */
   const without = $derived(st.mode === "arena" ? "Peel has no suggestions for Arena yet." : st.mode === "classic" ? "There are no stats for League Classic, so Peel can’t suggest anything." : "");
@@ -174,7 +177,7 @@
                 {#if buys.length}<h2>Buy next</h2><ul class="build">{#each buys as b (b.item)}<li><img src={peel.itemIcon(b.item)} alt={peel.item(b.item)} title={peel.item(b.item)} width="48" height="48" /></li>{/each}</ul>{/if}
               {:else if game.threat}
                 <h2>{peel.name(game.threat.champ)} {game.threat.ahead ? "is ahead" : game.enemies.length > 1 ? "is their biggest threat" : "is your opponent"}{#if ability}<span class="level">{ability}</span>{/if}</h2>
-                <p class="soft">{game.threat.line}. {!peel.settings.items ? "" : buys.length ? "Any of these will help." : "No item tips right now."}</p>
+                <p class="soft">{game.threat.line}. {!peel.settings.items ? "" : !buys.length ? "No item tips right now." : buys[1]?.boots ? "Any of these will help, but you only need one pair of boots." : "Any of these will help."}</p>
                 <ul class="buys">
                   {#each buys as b (b.item)}
                     <li in:fly={{ y: 14, duration: 380, easing: cubicOut }}><img src={peel.itemIcon(b.item)} alt="" width="48" height="48" /><div><strong>{peel.item(b.item)}</strong><span class="soft">{b.why}</span></div><span class="num">{b.gold}</span></li>
@@ -212,9 +215,9 @@
                 {:else}
                 <div>
                   <h2>Runes <span class="soft" role="status">{runeNote}</span></h2>
-                  <div class="runes" role="radiogroup" aria-label="Rune pages">
+                  <div class="runes" role="group" aria-label="Rune pages">
                     {#each sel.runes as r, i (r.page.perks[0])}
-                      <button role="radio" aria-checked={i === sel.rune} class:on={i === sel.rune} onclick={() => call("choose_rune", { index: i })}>
+                      <button aria-pressed={i === sel.rune} class:on={i === sel.rune} onclick={() => call("choose_rune", { index: i })}>
                         <img src={peel.runeIcon(r.page.perks[0])} alt="" width="40" height="40" />
                         <span><strong>{peel.rune(r.page.perks[0])}</strong><span class="soft num">{r.source === "riot" ? "Riot’s suggestion" : r.source === "lane" ? `${pct(r.rate)} into ${peel.name(sel.foe)}` : `${pct(r.rate)}, most played`}</span></span>
                       </button>
@@ -227,10 +230,15 @@
                   <ul class="build">{#each sel.spells as s (s)}<li><img src={peel.spellIcon(s)} alt={spellNames[s][0]} title={spellNames[s][0]} width="48" height="48" /></li>{/each}</ul>
                 </div>{/if}
                 <div>
-                  <h2>Usual build <span class="soft" role="status">{sel.shop === "saved" ? "In your shop" : sel.shop}</span></h2>
-                  {#if sel.build.length}<ul class="build">{#each sel.build as b, i (b)}<li in:scale={{ start: 0.8, delay: 60 * i, duration: 320 }}><img src={peel.itemIcon(b)} alt={peel.item(b)} title={peel.item(b)} width="48" height="48" /></li>{/each}</ul>
+                  <h2>Build <span class="soft" role="status">{wayNote}</span></h2>
+                  <div class="made">
+                  {#if sel.ways.length > 1}<div class="ways" role="group" aria-label="Your build">
+                    {#each sel.ways as w, i (w.name)}<button aria-pressed={i === sel.way} class:on={i === sel.way} onclick={() => call("choose_way", { champ: sel.champ, name: w.name })}>{w.name}</button>{/each}
+                  </div>{/if}
+                  {#if sel.ways[sel.way]}<ul class="build">{#each sel.ways[sel.way].items as b, i (b)}<li in:scale={{ start: 0.8, delay: 60 * i, duration: 320 }}><img src={peel.itemIcon(b)} alt={peel.item(b)} title={peel.item(b)} width="48" height="48" /></li>{/each}</ul>
                   {:else if sel.waiting}<div class="build">{#each [0, 1, 2, 3, 4, 5] as i (i)}<span class="ghost" style:width="48px" style:height="48px"></span>{/each}</div>
                   {:else}<p class="soft">No build for this mode.</p>{/if}
+                  </div>
                 </div>
               </div>{/if}
             {:else if sel}
@@ -314,6 +322,8 @@
   /* The runes keep room for their names, also when League refuses something and a whole sentence stands beside the other two. */
   .split { margin-top: var(--s2); display: grid; grid-template-columns: minmax(430px, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: var(--s5); }
   .split > div { display: grid; gap: var(--s3); align-content: start; }
+  /* A long reason goes on in a second line and doesn't take the room from the runes. */
+  .split > div:last-child { max-width: 480px; }
   .tip { display: flex; gap: var(--s3); align-items: center; max-width: 110ch; color: var(--soft); }
   .tip img { border-radius: 8px; flex: none; }
   .tip strong { color: var(--ink); }
@@ -324,10 +334,16 @@
   .runes button:active { transform: scale(0.98); }
   .runes .on { background: var(--raised); box-shadow: inset 0 0 0 2px var(--us); }
   .runes button > span, .buys div { display: grid; min-width: 0; }
+  .ways { display: flex; flex-wrap: wrap; gap: var(--s2); }
+  .ways button { padding: 6px var(--s3); border-radius: 10px; background: var(--panel); font-weight: 650; box-shadow: inset 0 0 0 1px var(--clear); transition: background-color var(--fast), box-shadow var(--fast), transform var(--fast); }
+  .ways button:hover { background: var(--raised); }
+  .ways button:active { transform: scale(0.98); }
+  .ways .on { background: var(--raised); box-shadow: inset 0 0 0 2px var(--us); }
   strong { font-weight: 650; }
   .build, .buys { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; }
-  /* This has to come after the rule above, or it wouldn't override it. It leaves room for the names of the runes. */
-  @media (max-width: 1100px) { .build { display: grid; grid-template-columns: repeat(3, 48px); } }
+  .made { display: grid; gap: var(--s3); }
+  /* The builds get a row of their own, which leaves room for the names of the runes. */
+  @media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row; } .split > div:last-child { grid-column: 1 / -1; max-width: none; } .made { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); } }
   .build img, .buys img { border-radius: 8px; }
   .buys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
   .buys li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: var(--s3); border-radius: 12px; background: var(--panel); }

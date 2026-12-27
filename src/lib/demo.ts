@@ -1,4 +1,4 @@
-// Sample states for looking at the screens in a browser: /?demo=ban, pick, waiting, locked, aram, cards, game, after. ?champion=103&spot=MIDDLE&tab=skills opens a champion. &free=none for a bench that is still closed, and &taken for one that someone else takes. Add &mode=classic (or arena) for the modes without suggestions, &size=1 (or 1,3) for a loading screen or game with fewer players, &fullscreen for League in Fullscreen (=stuck when it stays that way), &fresh for someone without games. Never part of the built app.
+// Sample states for looking at the screens in a browser: /?demo=ban, pick, waiting, locked, aram, cards, game, after. ?champion=103&spot=MIDDLE&tab=skills opens a champion. &free=none for a bench that is still closed, and &taken for one that someone else takes. Add &mode=classic (or arena) for the modes without suggestions, &boots=1 (or 2) for someone who still needs boots, &size=1 (or 1,3) for a loading screen or game with fewer players, &fullscreen for League in Fullscreen (=stuck when it stays that way), &fresh for someone without games. Never part of the built app.
 import type { Person, Side, State } from "./peel.svelte";
 const V = "16.24.1";
 export async function statics() {
@@ -14,6 +14,7 @@ const base: State = { phase: "idle", mode: "rift", select: null, game: null, aft
 const p = (champ: number, rate: number, games: number, why: string) => ({ champ, rate, games, why });
 const m = (champ: number, rate: number, grade: string, place: number, own: string) => ({ ...p(champ, rate, 0, `Number ${place}${own || " of 173"}`), grade, place });
 const ban = (champ: number, grade: string, rate: number, games: number, why: string, role = "UTILITY") => ({ ...p(champ, rate, games, why), grade, role });
+const buy = (item: number, gold: number, why: string, boots = false) => ({ item, gold, why, boots });
 const rune = (perks: number[], primary: number, sub: number, games: number, rate: number) => ({ page: { primary, sub, perks }, games, rate, source: (games > 9999 ? "usual" : games ? "lane" : "riot") as "usual" | "lane" | "riot" });
 const combos = [
   { kind: "With your ultimate", keys: ["Q", "E", "A", "R"], name: "Q + E + AA + R", video: "4e1RayunSYs" }, { kind: "Basic", keys: ["Q", "W", "E"], name: "Q + W + E", video: "IBu3ErcdugI" },
@@ -62,7 +63,7 @@ function every(k: string): State {
     return { ...s, mode, lobby: { ...s.lobby, people: arena ? crowd : casual(mode !== "mayhem"), lines, teams: arena ? [] : [teams[0], { ...teams[1], kinds: [0.41, 0.54, 0.05], damage: 6, tip: "Armor or magic resist alone won’t be enough." }] } };
   }
   const rows = crowd.map((p, i) => ({ champ: p.champ, gold: 5000 + 170 * i, level: 11, kda: [i % 7, 3, 4 + (i % 5)], me: p.me, dead: false }));
-  return { ...s, mode, lobby: mode === "arena" && s.game ? { people: crowd, lines: [], teams: [], over: true } : s.lobby, select: s.select && { ...s.select, picks: [], bans: [], teamBans: [], runes: [], build: [], combos: [], about: null, tip: "", foe: 0, shop: "", runeState: "" },
+  return { ...s, mode, lobby: mode === "arena" && s.game ? { people: crowd, lines: [], teams: [], over: true } : s.lobby, select: s.select && { ...s.select, picks: [], bans: [], teamBans: [], runes: [], ways: mode === "arena" || mode === "classic" ? [] : s.select.ways, combos: [], about: null, tip: "", foe: 0, shop: "", runeState: "" },
     game: s.game && { ...s.game, ...(mode === "arena" ? { allies: rows.slice(0, 9), enemies: rows.slice(9) } : {}), threat: null, buys: [], skill: null, next: null, bench: [], trend: [], benchIn: 0, combos: [], spawns: [], relics: [], offers: [] } };
 }
 function sample(k: string): State {
@@ -71,7 +72,7 @@ function sample(k: string): State {
   const free = (all: number[]) => (q.get("free") === "none" ? [] : all);
   const sel = {
     allies: [86, 254, 103, 222, 0].map((c, i) => seat(c, roles[i], i === 4)), enemies: [[122, "TOP"], [64, "JUNGLE"], [0, ""], [51, "BOTTOM"], [89, "UTILITY"]].map(([c, r]) => seat(c as number, r as string)), banned: [25, 412], bench: [], hasBench: false, offered: false, shown: [], best: { champ: 16, text: "", why: "" }, free: free([16, 25, 53]),
-    step: "pick" as const, endsAt: Date.now() + 24000, role: "UTILITY", champ: 0, foe: 89, tip: "", waiting: false, combos: [], skills: null, about: null, augments: [], shop: "saved", spells: [14, 4], spellState: q.get("spells") || "set", spellNote: noted ? { spells: [14, 4], moved: noted === "moved" } : null, build: [], runeState: "off", rune: 0, runes: [],
+    step: "pick" as const, endsAt: Date.now() + 24000, role: "UTILITY", champ: 0, foe: 89, tip: "", waiting: false, combos: [], skills: null, about: null, augments: [], shop: "saved", spells: [14, 4], spellState: q.get("spells") || "set", spellNote: noted ? { spells: [14, 4], moved: noted === "moved" } : null, ways: [], way: 0, wayWhy: "", runeState: "off", rune: 0, runes: [],
     picks: [p(16, 0.531, 90412, "Beats Leona, and your team needs magic damage"), p(25, 0.524, 80655, "Beats Leona"), p(53, 0.503, 70508, "Even into Leona")],
     bans: [ban(25, "S", 0.531, 7204, "Beats Blitzcrank"), ban(412, "S", 0.511, 282400, "Picked in 14% of games"), ban(201, "S", 0.517, 104900, "Picked in 5% of games")],
     teamBans: [ban(14, "S", 0.544, 121300, "Picked in 6% of games", "JUNGLE"), ban(245, "S", 0.516, 110400, "Picked in 6% of games", "MIDDLE"), ban(4, "A", 0.509, 121000, "Picked in 6% of games", "MIDDLE")],
@@ -81,7 +82,9 @@ function sample(k: string): State {
   if (k === "nolane") return { ...base, phase: "select", select: { ...sel, step: "pick", role: "", foe: 0, picks: [], allies: [86, 0, 103, 0, 0].map((c, i) => seat(c, "", i === 4)), enemies: [0, 0, 0, 0, 0].map((c) => seat(c)) } };
   if (k === "waiting") return { ...base, phase: "select", select: { ...sel, picks: [], best: null, waiting: true } };
   if (k === "after") return { ...base, phase: "after", after: { won: true, champ: 53, kda: [2, 6, 19], gold: 8200, foe: 89, lead: 1300, report: null } };
-  const done = { ...sel, step: "done" as const, champ: 53, combos, about: { champ: 53, rate: 0.51, games: 172400, rank: 8, of: 173, styles: [], mine: [2, 4], points: 52000, fit: ["You lock enemies down and Jinx finishes them"] }, runeState: "saved", tip: "Keep minions between you and Leona so her Zenith Blade can’t reach you, and hook her carry once she has gone in.", build: [3047, 3190, 3050, 3110, 3109, 3075],
+  const done = { ...sel, step: "done" as const, champ: 53, combos, about: { champ: 53, rate: 0.51, games: 172400, rank: 8, of: 173, styles: [], mine: [2, 4], points: 52000, fit: ["You lock enemies down and Jinx finishes them"] }, runeState: "saved", tip: "Keep minions between you and Leona so her Zenith Blade can’t reach you, and hook her carry once she has gone in.", 
+    // &way=1 is a build you picked yourself, and &ways=1 a champion with only one.
+    ways: [{ name: "Tank", items: [3190, 3047, 3050, 3110, 3109, 3075] }, { name: "AP", items: [3118, 3020, 3087, 4646, 3089, 4645] }, { name: "Bruiser / Tank", items: [3078, 3047, 3053, 6333, 3110, 3075] }, { name: "Winter’s Approach Tank", items: [3119, 3111, 3084, 3075, 3083, 3110] }].slice(0, +(q.get("ways") ?? 4)), way: +(q.get("way") ?? 0), wayWhy: q.has("way") ? "" : q.get("why") ?? "The usual build against Leona",
     allies: sel.allies.map((s, i) => (i === 4 ? seat(53, "UTILITY", true) : s)),
     runes: [rune([8439, 8463, 8473, 8242, 8306, 8347, 5007, 5001, 5011], 8400, 8300, 42642, 0.512), rune([8465, 8463, 8473, 8242, 8306, 8347, 5007, 5001, 5011], 8400, 8300, 1867, 0.508), rune([8351, 8306, 8345, 8347, 8463, 8242, 5007, 5001, 5011], 8300, 8400, 0, 0)] };
   if (k === "locked") return { ...base, phase: "select", select: done };
@@ -95,7 +98,7 @@ function sample(k: string): State {
     allies: [row(86, 7200, [4, 5, 9]), row(254, 6100, [3, 6, 8]), row(103, 8350, [8, 4, 10]), row(16, 4900, [1, 5, 17]), row(53, 5200, [2, 6, 19], true, k !== "game")],
     enemies: [row(122, 6900, [5, 5, 7]), row(64, 5700, [4, 6, 6]), row(99, 6300, [4, 3, 12]), row(222, 11900, [14, 2, 6]), row(89, 4300, [0, 4, 21])],
     threat: { champ: 222, ahead: true, line: "They’re building crit" }, skill: "E", next: "E", bench: [{ name: "Deaths", mine: 6, theirs: 4, good: false }, { name: "Kills and assists", mine: 21, theirs: 14, good: true }, { name: "Item gold", mine: 5200, theirs: 7020, good: false }], rival: 0, trend: [0, 0, 60, 180, 250, 210, 400, 520, 480, 300, 340, 90, -120, -80, -350, -700, -640, -900, -1300, -1250, -1500], benchIn: 0, spawns: k === "dead" ? [{ name: "Baron", left: 12 }] : [], relics: k === "game" ? [] : [{ x: 0.9109, y: 0.9156, size: 0.2357, left: 64, most: false }, { x: 0.9227, y: 0.8926, size: 0.2357, left: 105, most: false }, { x: 0.9532, y: 0.8432, size: 0.2357, left: 38, most: true }], trinket: k === "game" ? null : [0.616, 0.931, 0.0222], ward: 3340, dead: k !== "game",
-    buys: [{ item: 3143, gold: 2700, why: "Jinx’s crits hit you softer" }, { item: 3110, gold: 2500, why: "Slows Jinx’s attacks" }, { item: 3075, gold: 2450, why: "Cuts Lux’s healing" }],
+    buys: [...[buy(3047, 1200, "3 of them deal physical damage", true), buy(3111, 1250, "Magic resist and shorter crowd control against Lux", true)].slice(0, Number(new URLSearchParams(location.search).get("boots") ?? 0)), buy(3143, 2700, "Jinx’s crits hit you softer"), buy(3110, 2500, "Slows Jinx’s attacks"), buy(3075, 2450, "Cuts Lux’s healing")].slice(0, 3),
     offers: k === "overlay" ? [{ x: 0.308, y: 0.1975, best: true, sure: true, tip: { rarity: "gold", icon: "", id: 1, name: "Celestial Body", grade: "S", why: "", guess: false } }, { x: 0.5, y: 0.1975, best: false, sure: true, tip: { rarity: "gold", icon: "", id: 2, name: "Firebrand", grade: "A", why: "", guess: false } }, { x: 0.692, y: 0.1975, best: false, sure: true, tip: { rarity: "gold", icon: "", id: 3, name: "Upgrade Ravenous Hydra", grade: "D", why: "Champions like yours hardly ever take it", guess: true } }] : [],
   } };
   if (k === "loading") return { ...base, phase: "loading", lobby: { people: loading, teams, over: false, lines: [

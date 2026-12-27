@@ -9,9 +9,10 @@ export type Ban = Pick & { role: string; grade: string };
 export type Rune = { page: { primary: number; sub: number; perks: number[] }; games: number; rate: number; source: "usual" | "lane" | "riot" };
 export type Select = {
   allies: Seat[]; enemies: Seat[]; banned: number[]; bench: Pick[]; hasBench: boolean; offered: boolean; /** ARAM: the cards or the bench from left to right, as League has them */ shown: number[]; /** the one to mark in `bench` or `picks`, in ARAM with a sentence. Null while its numbers are still coming in */ best: { champ: number; text: string; why: string } | null; /** those in `bench` or `picks` that a click gets you now */ free: number[]; step: "ban" | "pick" | "wait" | "done"; endsAt: number;
-  role: string; champ: number; picks: Pick[]; bans: Ban[]; teamBans: Ban[]; runes: Rune[]; rune: number; runeState: string; build: number[]; shop: string; spells: number[]; spellState: string; /** for ten seconds after Peel switched them */ spellNote: SpellNote | null; foe: number; tip: string; waiting: boolean;
+  role: string; champ: number; picks: Pick[]; bans: Ban[]; teamBans: Ban[]; runes: Rune[]; rune: number; runeState: string; /** the ways to build your champion, which one is on top of League's shop, and why. No reason means that you picked it */ ways: Way[]; way: number; wayWhy: string; shop: string; spells: number[]; spellState: string; /** for ten seconds after Peel switched them */ spellNote: SpellNote | null; foe: number; tip: string; waiting: boolean;
   combos: Combo[]; skills: SkillPlan | null; about: About | null; augments: AugmentTip[];
 };
+export type Way = { name: string; items: number[] };
 /** The spells you have now. `moved` means that only Flash went to the other key. */
 export type SpellNote = { spells: number[]; moved: boolean };
 export type About = { champ: number; grade?: string; rate: number; games: number; rank: number; of: number; styles: { name: string; games: number; wins: number }[]; mine: number[] | null; points: number; fit: string[] };
@@ -46,7 +47,7 @@ export type Side = { ours: boolean; kinds: number[]; damage: number; tip: string
 export type Lobby = { people: Person[]; lines: { champ: number; ours: boolean; head: string; why: string }[]; /** yours and theirs, none in Arena */ teams: Side[]; over: boolean };
 export type Row = { champ: number; gold: number; level: number; kda: number[]; me: boolean; dead: boolean };
 export type Game = {
-  allies: Row[]; enemies: Row[]; threat: { champ: number; ahead: boolean; line: string } | null; buys: { item: number; gold: number; why: string }[];
+  allies: Row[]; enemies: Row[]; threat: { champ: number; ahead: boolean; line: string } | null; /** until you have boots, one or two pairs come first */ buys: { item: number; gold: number; why: string; boots: boolean }[];
   skill: string | null; next: string | null; bench: Bench[]; rival: number; /** your lead in item gold so far */ trend: number[]; /** seconds until the benchmark starts */ benchIn: number; spawns: { name: string; left: number }[]; /** `size` is the minimap's side, and with `most` it can be back sooner */ relics: { x: number; y: number; size: number; left: number; most: boolean }[]; /** middle and size, as parts of the screen */ trinket: [number, number, number] | null; /** which trinket you have, or 0 */ ward: number; combos: Combo[]; dead: boolean;
   offers: { x: number; y: number; best: boolean; sure: boolean; tip: AugmentTip }[];
 };
