@@ -215,9 +215,11 @@ impl Store {
         let (text, made): (String, i64) = self.db().query_row("SELECT report, made FROM games WHERE account = ?1 AND id = ?2 AND report IS NOT NULL", params![account, id], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()??;
         Some((serde_json::from_str(&text).ok()?, made >= report::MADE))
     }
+    /// Which `report::MADE` one of your games was read with, 0 when it wasn't read yet.
+    pub fn made(&self, account: &str, id: i64) -> i64 { self.db().query_row("SELECT made FROM games WHERE account = ?1 AND id = ?2", params![account, id], |r| r.get(0)).unwrap_or(0) }
     /// Only for a game that is in your list already. `whole` is false when it should be read again later.
     pub fn put_report(&self, account: &str, id: i64, r: &Report, whole: bool) -> bool {
-        self.change(|t| t.execute("UPDATE games SET report = ?3, seen = ?4, made = ?5 WHERE account = ?1 AND id = ?2", params![account, id, json(r), json(&r.seen), if whole { report::MADE } else { 0 }]).map(|_| ()))
+        self.change(|t| t.execute("UPDATE games SET report = ?3, seen = ?4, made = CASE WHEN ?5 THEN ?6 ELSE min(made, ?6 - 1) END WHERE account = ?1 AND id = ?2", params![account, id, json(r), json(&r.seen), whole, report::MADE]).map(|_| ()))
     }
     /// Which of the newest `most` games still have to be read in full, newest first.
     pub fn unread(&self, account: &str, most: usize) -> Vec<i64> {

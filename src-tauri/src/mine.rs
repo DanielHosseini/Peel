@@ -51,11 +51,11 @@ impl Me {
         let r = self.games.iter().filter(|g| g.champ == champ && !g.remake && kinds.contains(&g.mode.as_str())).fold([0, 0], |r, g| [r[0] + g.won as i64, r[1] + 1]);
         (r[1] > 0).then_some(r)
     }
-    /// How you play in each mode, and in all of them together. Arena has other teams, so it is left out.
+    /// How you play in each mode, in all of them together, and in all with lanes (`rift`), which is what champion select goes by. Arena has other teams, so it is left out.
     pub fn looks(&self) -> HashMap<&str, Look> {
         let mut kinds: Vec<&str> = self.games.iter().map(|g| g.mode.as_str()).collect();
-        kinds.push("all"); kinds.sort_unstable(); kinds.dedup();
-        kinds.into_iter().map(|k| (k, report::look(&self.games.iter().filter(|g| (k == "all" || g.mode == k) && g.fair()).take(STUDY).filter_map(|g| Some((g.seen.as_ref()?, g.kda[1], !matches!(g.mode.as_str(), "aram" | "mayhem")))).collect::<Vec<_>>()))).collect()
+        kinds.extend(["all", "rift"]); kinds.sort_unstable(); kinds.dedup();
+        kinds.into_iter().map(|k| (k, report::look(&self.games.iter().filter(|g| (k == "all" || g.mode == k || k == "rift" && matches!(g.mode.as_str(), "solo" | "flex" | "normal")) && g.fair()).take(STUDY).filter_map(|g| Some((g.seen.as_ref()?, g.kda[1], !matches!(g.mode.as_str(), "aram" | "mayhem")))).collect::<Vec<_>>()))).collect()
     }
     /// Add what is new. True when something was.
     pub fn add(&mut self, new: Vec<Past>) -> bool {

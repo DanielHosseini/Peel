@@ -211,6 +211,9 @@ pub fn note(p: &Person) -> String {
     else { p.points.filter(|x| *x >= 100_000).map(|x| format!("{} mastery", thousands(x))).unwrap_or_default() }
 }
 
+/// What is usual in a lane on the Rift: damage next to the average player of the game, and the vision score a minute that only one player in five beats. The same 48,000 games as `advise::MIX`, and 2025's say the same.
+/// Deaths are the same in every lane.
+fn in_lane(lane: &str) -> (f64, f64) { match lane { "TOP" => (1.1, 0.8), "JUNGLE" => (1.0, 1.05), "MIDDLE" => (1.2, 0.85), "BOTTOM" => (1.15, 0.8), "UTILITY" => (0.6, 2.4), _ => (1.0, 1.1) } }
 /// Up to three short facts for everyone, the most telling first, and only those that matter in this mode. Damage and deaths are compared with the others in this very game.
 pub fn chips(all: &[Person], now: &Now, name: impl Fn(i64) -> String) -> Vec<Vec<Chip>> {
     let middle = |f: fn(&Style) -> f64| { let mut v: Vec<f64> = all.iter().filter_map(|p| p.habits.as_ref()?.style.as_ref()).map(f).collect(); v.sort_by(f64::total_cmp); (v.len() >= 6).then(|| v[v.len() / 2]).filter(|m| *m > 0.0) };
@@ -235,12 +238,14 @@ pub fn chips(all: &[Person], now: &Now, name: impl Fn(i64) -> String) -> Vec<Vec
         say(!arena && p.streak >= 4, format!("Won the last {}", p.streak), Some(true));
         say(!arena && p.streak <= -4, format!("Lost the last {}", -p.streak), Some(false));
         if let Some(s) = &h.style {
-            say(damage.is_some_and(|m| s.damage >= m * 1.3), "High damage".into(), Some(true));
+            // Mid laners do more than most just by being mid laners. A support has to do a lot in this game, not only for a support.
+            let (much, sees) = in_lane(&h.lane);
+            say(damage.is_some_and(|m| s.damage >= m * 1.3 * much.max(1.0)), "High damage".into(), Some(true));
             say(deaths.is_some_and(|m| s.deaths >= m * 1.3), "Dies a lot".into(), Some(false));
             say(deaths.is_some_and(|m| s.deaths <= m * 0.7), "Rarely dies".into(), Some(true));
             // Without lanes it matters who goes in first.
             say(!rift && taken.is_some_and(|m| s.taken >= m * 1.3), "Soaks up damage".into(), None);
-            say(rift && s.vision >= if h.lane == "UTILITY" { 2.2 } else { 1.1 }, "Great vision".into(), Some(true));
+            say(rift && s.vision >= sees, "Great vision".into(), Some(true));
         }
         say(!away && !devoted && !h.lane.is_empty(), format!("{} main", ["Top", "Jungle", "Mid", "Bot", "Support"][["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"].iter().position(|l| *l == h.lane).unwrap_or(0)]), None);
         out

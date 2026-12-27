@@ -54,7 +54,7 @@
   $effect(() => { if (!peel.state.select || peel.state.game || peel.state.lobby) return; now = Date.now(); const t = setInterval(() => (now = Date.now()), 250); return () => clearInterval(t); });
 
   const st = $derived(peel.state), sel = $derived(st.select), game = $derived(st.game);
-  const lobby = $derived(st.game ? null : st.lobby);
+  const lobby = $derived(st.game ? null : st.lobby), /** What to keep in mind, from your last games of this kind. */ mind = $derived([peel.mine?.looks?.[st.mode]].find((l) => l?.mind));
   const looking = $derived(!!lobby && lobby.people.some((p) => p.waiting > 0));
   // A new champion select matters more than the settings page.
   let was = "";
@@ -201,7 +201,9 @@
               {#if !sel.champ && !sel.offered}<h2>Choose a champion</h2><p class="soft">You’ll see your build and combos here.</p>{/if}
               {#if sel.about}<About about={sel.about} />{/if}
               {#if sel.combos.length && sel.about}<Combos list={sel.combos} champ={sel.about.champ} />{/if}
-              {#if sel.tip}<p class="tip" in:fly={{ y: 10, duration: 320, easing: cubicOut }}><img src={peel.face(sel.foe)} alt="" width="40" height="40" /><span><strong>Against {peel.name(sel.foe)}</strong> {sel.tip}</span></p>{/if}
+              {#if sel.tip}<p class="tip" in:fly={{ y: 10, duration: 320, easing: cubicOut }}><img src={peel.face(sel.foe)} alt="" width="40" height="40" /><span><strong>Against {peel.name(sel.foe)}</strong> {sel.tip}</span></p>
+              {:else if sel.champ && sel.foe && sel.waiting}<p class="tip"><img src={peel.face(sel.foe)} alt="" width="40" height="40" /><span class="wait" role="status">Loading the tip against {peel.name(sel.foe)}…</span></p>
+              {:else if sel.champ && mind}<p class="tip" in:fly={{ y: 10, duration: 320, easing: cubicOut }}><span><strong>From your last {mind.games} games</strong> {mind.mind}</span></p>{/if}
               {#if sel.champ}<div class="split">
                 {#if st.mode === "mayhem"}
                 <div>

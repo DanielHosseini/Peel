@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct Line { pub champ: i64, pub ours: bool, pub me: bool, pub kda: [i64; 3], pub damage: i64, pub taken: i64, pub gold: i64, pub heal: i64, pub cc: i64, pub cs: i64, pub vision: i64 }
+pub struct Line { pub champ: i64, pub ours: bool, pub me: bool, pub kda: [i64; 3], pub damage: i64, pub taken: i64, pub gold: i64, pub heal: i64, pub cc: i64, pub cs: i64, pub vision: i64, /** damage to turrets */ pub turrets: i64 }
 /// Something you did well or can work on, with the numbers behind it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Note { pub head: String, pub why: String }
@@ -26,9 +26,11 @@ pub struct Story {
 /// What one game says about how you play. Your own numbers only, as this is kept.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Seen { /** damage, damage taken, crowd control, healing, gold, deaths and vision, where 1 is an even share of your team's */ pub parts: [f64; 7], pub kill_share: f64, /** deaths where nobody on their team died in return */ pub free: i64, /** gold ahead of your lane opponent after ten minutes */ pub lane: Option<i64> }
-/// Raise this when `read` learns something new, or when `damage` has to learn from everyone in them again. Games that were read before are then read again, as long as League still has them.
-pub const MADE: i64 = 2;
+pub struct Seen { /** damage, damage taken, crowd control, healing, gold, deaths and vision, where 1 is an even share of your team's */ pub parts: [f64; 7], pub kill_share: f64, /** deaths where nobody on their team died in return */ pub free: i64, /** gold ahead of your lane opponent after ten minutes */ pub lane: Option<i64>,
+    /// What was usual in this very game, as `usual` gives it. Zero in games read before Peel knew that.
+    pub usual: [f64; 2], /** fights in which you were the first of your team to fall, and all fights. Zero when falling first was your job */ pub first: [i64; 2], /** minions a minute, where 1 is usual in your lane */ pub farm: Option<f64> }
+/// Raise this when `read` learns something new. Games that were read before are then read again, as long as League still has them.
+pub const MADE: i64 = 3;
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Report {
     pub won: bool, /** ended too early to count, so nothing is judged */ pub remake: bool, pub minutes: i64, /** most damage first, your team before theirs */ pub players: Vec<Line>,
@@ -96,12 +98,33 @@ fn tell(game: &Value, line: &Value, teams: &HashMap<i64, (i64, bool)>, me: i64, 
 fn team_of(game: &Value, id: i64) -> Option<i64> { game["participants"].as_array()?.iter().find(|p| p["participantId"].as_i64() == Some(id))?["teamId"].as_i64() }
 
 /// The minutes, three at most, in which the lead moved most, for you or against you: from, to, and by how much gold.
-fn swing(s: &Story, ours: bool) -> Option<(i64, i64, i64)> {
+fn swing(s: &Story, ours: bool, least: i64) -> Option<(i64, i64, i64)> {
     let g = &s.gold;
-    (0..g.len()).flat_map(|i| (i + 1..g.len().min(i + 4)).map(move |j| (g[i][0], g[j][0], g[j][1] - g[i][1]))).map(|(a, b, x)| (a, b, if ours { x } else { -x })).min_by_key(|x| (-x.2, x.1 - x.0)).filter(|x| x.2 >= 2000)
+    (0..g.len()).flat_map(|i| (i + 1..g.len().min(i + 4)).map(move |j| (g[i][0], g[j][0], g[j][1] - g[i][1]))).map(|(a, b, x)| (a, b, if ours { x } else { -x })).min_by_key(|x| (-x.2, x.1 - x.0)).filter(|x| x.2 >= least)
 }
-/// Part of your team's kills that most players reach. ARAM is one long fight, so everyone is part of more there.
-fn usual_kills(rift: bool) -> f64 { if rift { 0.49 } else { 0.70 } }
+/// Part of your team's kills that most players reach, and part of their deaths that get nothing back. ARAM is one long fight, so everyone is part of more there, and in a small team too.
+/// Measured on 27 December 2026. The Rift: public collections of some 51,000 games from Silver to Challenger, 48,000 of them of 2023 and 3,200 newer ones, which count more here. The lane matters far more than the rank.
+/// What gets nothing back comes from the 1,750 of 2026 that say when everyone died.
+/// ARAM: 150 players in the owner's Mayhem games, and 1,580 in older ARAM games. Smaller teams: only some 30 players each.
+fn usual(rift: bool, lane: &str, team: usize) -> [f64; 2] {
+    match (team, rift) {
+        (0..=1, _) => [1.0, 1.0], (2, _) => [0.88, 0.63], (3, _) => [0.79, 0.47], (4, _) => [0.73, 0.37], (_, false) => [0.67, 0.27],
+        _ => [match lane { "TOP" => 0.37, "JUNGLE" => 0.52, "MIDDLE" => 0.45, "BOTTOM" => 0.48, "UTILITY" => 0.55, _ => 0.47 }, 0.53],
+    }
+}
+/// Minions and monsters a minute that are usual in a lane, and what someone there is called. From the same games, those in Emerald. Supports leave them to others.
+fn usual_farm(lane: &str) -> Option<(f64, &'static str)> { Some(match lane { "TOP" => (6.8, "in the top lane"), "JUNGLE" => (6.2, "in the jungle"), "MIDDLE" => (6.8, "in the mid lane"), "BOTTOM" => (7.0, "in the bot lane"), _ => return None }) }
+/// "a turret, a dragon and Baron", each once.
+fn listed(marks: &[&str]) -> String {
+    let mut all: Vec<&str> = vec![];
+    for m in marks { let m = match *m { "Turret" => "a turret", "Inhibitor" => "an inhibitor", "Dragon" => "a dragon", "Elder Dragon" => "the Elder Dragon", "Rift Herald" => "the Rift Herald", m => m }; if !all.contains(&m) { all.push(m); } }
+    match all.split_last() { Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")), _ => all.concat() }
+}
+/// Fights of at least three deaths, each within 15 seconds of the one before, in which someone of your team died: how often that was you first, and how many there were.
+fn fell_first(kills: &[Kill]) -> [i64; 2] {
+    let fights = kills.chunk_by(|a, b| b.at - a.at <= 15).filter(|f| f.len() >= 3).filter_map(|f| f.iter().find(|k| !k.ours));
+    fights.fold([0, 0], |[n, all], k| [n + (k.part == "death") as i64, all + 1])
+}
 
 /// Who led, and since when: seconds, and your team's lead in gold.
 pub fn tale(lead: &[(i64, i64)]) -> String {
@@ -131,7 +154,7 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
     let row = |p: &Value| Line {
         champ: p["championId"].as_i64().unwrap_or(0), ours: side(p) == team, me: p["participantId"].as_i64() == Some(id),
         kda: [n(p, "kills"), n(p, "deaths"), n(p, "assists")], damage: n(p, "totalDamageDealtToChampions"), taken: n(p, "totalDamageTaken"), gold: n(p, "goldEarned"),
-        heal: n(p, "totalHeal"), cc: n(p, "timeCCingOthers"), cs: n(p, "totalMinionsKilled") + n(p, "neutralMinionsKilled"), vision: n(p, "visionScore"),
+        heal: n(p, "totalHeal"), cc: n(p, "timeCCingOthers"), cs: n(p, "totalMinionsKilled") + n(p, "neutralMinionsKilled"), vision: n(p, "visionScore"), turrets: n(p, "damageDealtToTurrets"),
     };
     let mut players: Vec<Line> = all.iter().map(row).collect();
     let mode = crate::engine::mode_of(game["queueId"].as_i64().unwrap_or(0), game["gameMode"].as_str().unwrap_or("")).0;
@@ -159,14 +182,23 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
     let past: Vec<f64> = history["games"]["games"].as_array().into_iter().flatten()
         .filter(|g| g["gameId"] != game["gameId"] && (aram(g) && aram(game) || g["gameMode"] == game["gameMode"]) && g["gameDuration"].as_i64().unwrap_or(0) >= 300)
         .map(|g| per_min(n(&g["participants"][0], "totalDamageDealtToChampions"), g["gameDuration"].as_i64().unwrap_or(1))).collect();
-    let usual = past.iter().sum::<f64>() / past.len().max(1) as f64;
-    let form = (!remake && past.len() >= 5 && usual > 0.0).then(|| per_min(me.damage, secs) / usual - 1.0);
+    let usual_damage = past.iter().sum::<f64>() / past.len().max(1) as f64;
+    let form = (!remake && past.len() >= 5 && usual_damage > 0.0).then(|| per_min(me.damage, secs) / usual_damage - 1.0);
 
     let deaths: Vec<i64> = story.iter().flat_map(|s| &s.kills).filter(|k| k.part == "death").map(|k| k.at).collect();
-    let free = deaths.iter().filter(|at| !story.iter().flat_map(|s| &s.kills).any(|k| k.ours && (k.at - **at).abs() <= TRADE)).count() as i64;
+    let alone = |at: i64| !story.iter().flat_map(|s| &s.kills).any(|k| k.ours && (k.at - at).abs() <= TRADE);
+    let free = deaths.iter().filter(|at| alone(**at)).count() as i64;
     let after = |minute: i64| story.as_ref().filter(|_| foe.is_some()).and_then(|s| s.gold.iter().find(|g| g[0] >= minute * 60 - 5 && g[0] <= minute * 60 + 30)).map(|g| g[2]);
     let equal = |of: fn(&Line) -> i64| share(of) * ours.len() as f64;
-    let seen = Seen { parts: [equal(|p| p.damage), equal(|p| p.taken), equal(|p| p.cc), equal(|p| p.heal), equal(|p| p.gold), equal(|p| p.kda[1]), equal(|p| p.vision)], kill_share, free, lane: after(10) };
+    let (rift, lane) = (!aram(game), foe.map_or("", |f| f.1));
+    // Three good minutes on the Rift move far more gold than in ARAM.
+    let much = if rift { 4500 } else { 2000 };
+    let [normal, wasted] = usual(rift, lane, ours.len());
+    // Whoever takes the hits for the team goes in first and falls first, and that is right.
+    let front = ours.iter().all(|p| p.taken <= me.taken);
+    let first = story.as_ref().filter(|_| ours.len() == 5 && !front).map_or([0, 0], |s| fell_first(&s.kills));
+    let farm = usual_farm(lane).map(|(most, place)| (per_min(me.cs, secs), most, place));
+    let seen = Seen { usual: [normal, wasted], first, farm: farm.map(|f| f.0 / f.1), parts: [equal(|p| p.damage), equal(|p| p.taken), equal(|p| p.cc), equal(|p| p.heal), equal(|p| p.gold), equal(|p| p.kda[1]), equal(|p| p.vision)], kill_share, free, lane: after(10) };
 
     // What you did best comes first. Being top of ten beats being top of five.
     let mut good: Vec<(i64, Note)> = vec![];
@@ -182,36 +214,73 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
     top(&|p| p.cc, "Most crowd control in the game", "Most crowd control on your team", " seconds");
     top(&|p| p.heal, "Most healing in the game", "Most healing on your team", "");
     top(&|p| p.gold, "Richest player in the game", "Most gold on your team", "");
+    top(&|p| p.turrets, "Most damage to turrets in the game", "Most damage to turrets on your team", "");
     let mates = ours.iter().filter(|p| !p.me).map(|p| p.kda[1]).sum::<i64>() as f64 / (ours.len().max(2) - 1) as f64;
     if n(mine, "largestMultiKill") >= 3 { good.push((2, Note { head: match n(mine, "largestMultiKill") { 3 => "A triple kill", 4 => "A quadra kill", _ => "A pentakill" }.into(), why: "All in one fight.".into() })); }
     if let (Some(g), Some(r)) = (after(15).filter(|g| *g >= 700), &rival) { good.push((2, Note { head: "You won your lane".into(), why: format!("{} gold ahead after 15 minutes, against {{{}}}.", gold(g), r.champ) })); }
-    let normal = usual_kills(!aram(game));
+    // Far behind or far ahead at some point: when, and by how much. Where the game ended the other way, that says more than the result.
+    let far = |sign: i64| story.iter().flat_map(|s| &s.gold).map(|g| (g[1] * sign, g[0])).max_by_key(|x| x.0).filter(|x| x.0 >= 3000);
+    let won = mine["stats"]["win"] == true;
+    if let Some((by, at)) = far(-1).filter(|_| won) {
+        let (had, all) = story.iter().flat_map(|s| &s.kills).filter(|k| k.ours && k.at > at).fold((0, 0), |(h, a), k| (h + !k.part.is_empty() as i64, a + 1));
+        if had > 0 { good.push((2, Note { head: format!("You came back from {} gold behind", gold(by)), why: format!("That was at minute {}. After that, you were part of {had} of your team’s {all} kills.", (at + 30) / 60) })); }
+    }
     if kill_share >= normal + 0.1 && kills >= 10 { good.push((1, Note { head: format!("You were part of {:.0}% of your team’s kills", kill_share * 100.0), why: format!("About {:.0}% is usual.", normal * 100.0) })); }
     let between = |(from, to, _): (i64, i64, i64), death: bool| story.iter().flat_map(|s| &s.kills).filter(|k| k.at > from && k.at <= to && if death { k.part == "death" } else { matches!(k.part, "kill" | "assist") }).count();
     let stretch = |(from, to, _): (i64, i64, i64)| format!("inute {} to {}", (from + 30) / 60, (to + 30) / 60);
-    if let Some((x, had)) = story.as_ref().and_then(|s| swing(s, true)).map(|x| (x, between(x, false))).filter(|x| x.1 >= 3) { good.push((1, Note { head: format!("Strong from m{}", stretch(x)), why: format!("Your team gained {} gold on them, and you were part of {had} kills.", gold(x.2)) })); }
+    if let Some((x, had)) = story.as_ref().and_then(|s| swing(s, true, much)).map(|x| (x, between(x, false))).filter(|x| x.1 >= 3) { good.push((1, Note { head: format!("Strong from m{}", stretch(x)), why: format!("Your team gained {} gold on them, and you were part of {had} kills.", gold(x.2)) })); }
     if me.kda[1] <= 3 && secs > 900 { good.push((1, Note { head: match me.kda[1] { 0 => "You didn’t die once".into(), 1 => "Only 1 death".into(), n => format!("Only {n} deaths") }, why: format!("Your teammates averaged {mates:.0}.") })); }
+    let mut also = |on: bool, head: String, why: String| if on { good.push((1, Note { head, why })) };
+    also(story.is_some() && me.kda[1] >= 5 && free as f64 <= me.kda[1] as f64 * wasted / 2.0, "Your deaths weren’t for nothing".into(), format!("You died {} times, and {} of those times someone on their team went down within {TRADE} seconds too.", me.kda[1], me.kda[1] - free));
+    if let Some(r) = &rival {
+        let ahead = me.cs - r.cs;
+        also(farm.is_some() && ahead >= 30 && ahead * 5 >= me.cs, format!("{ahead} minions ahead of {{{}}}", r.champ), format!("That’s about {} gold.", gold(ahead * 20)));
+        also(secs > 900 && me.vision * 2 >= r.vision * 3 && me.vision - r.vision >= 10, format!("Your vision score was {}, {{{}}} had {}", me.vision, r.champ, r.vision), "Your team could see a lot more of the map than they could.".into());
+    }
+    if let Some((mine, most, place)) = farm { also(secs > 900 && mine >= most * 1.17, format!("{mine:.1} minions a minute"), format!("About {most:.1} is usual {place}.")); }
+    also(n(mine, "largestKillingSpree") >= 6, format!("{} kills in a row without dying", n(mine, "largestKillingSpree")), "That was your longest streak of the game.".into());
+    if let Some(f) = form.filter(|f| *f >= 0.25) { also(true, format!("{:.0}% more damage a minute than usual", f * 100.0), format!("You did {} a minute here, and {} in your last games.", gold(per_min(me.damage, secs) as i64), gold(usual_damage as i64))); }
     good.sort_by_key(|g| -g.0);
 
-    // What to work on, only when it stands out, and what to do about it. The marks are set by 140 players in the owner's own games: a third of all deaths get nothing back.
+    // What to work on, only when it stands out, and what to do about it. The marks are set by real games, see `usual`: each of these is said in about one of ten games, the first two more often.
     let mut work: Vec<Note> = vec![];
     let mut fix = |on: bool, head: String, why: String| if on { work.push(Note { head, why }) };
     let (d, late) = (me.kda[1], deaths.iter().filter(|at| **at > secs - 180).count());
     let again = deaths.windows(2).filter(|w| w[1] - w[0] < 60).count();
     fix(d >= 6 && d as f64 >= mates * 1.25, format!("{d} deaths, your teammates averaged {mates:.0}"), "Back off once your health or your escape is gone. Each death gives them gold, and time without you.".into());
-    fix(free >= 4 && free * 2 >= d, format!("{free} of your {d} deaths got nothing back"), format!("Nobody on their team died within {TRADE} seconds of those. Go in when your team can follow you."));
-    if let Some((x, died)) = story.as_ref().and_then(|s| swing(s, false)).map(|x| (x, between(x, true))).filter(|x| x.1 > 0) {
-        fix(true, format!("M{} cost you the most", stretch(x)), format!("They gained {} gold on your team, and you died {}. That’s the part to watch in the replay.", gold(x.2), match died { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") }));
-    }
+    fix(free >= 4 && free as f64 >= d as f64 * (wasted + 0.22), format!("{free} of your {d} deaths got nothing back"), format!("Nobody on their team died within {TRADE} seconds of those. Go in when your team can follow you."));
+    // Right after you died for nothing, they took something that stays taken.
+    let cost: Vec<&str> = deaths.iter().filter(|at| alone(**at)).filter_map(|at| story.as_ref()?.marks.iter().find(|m| !m.ours && (0..=30).contains(&(m.at - at)))).map(|m| m.what).collect();
+    fix(cost.len() >= if rift { 3 } else { 2 }, format!("{} of your deaths cost an objective", cost.len()), format!("They took {} within 30 seconds of you dying. Play it safe when one of those is up next.", listed(&cost)));
+    fix(first[0] >= 4 && first[0] * 5 >= first[1] * 2, format!("You fell first in {} of {} fights", first[0], first[1]), "Let someone tougher go in first, and follow a moment later.".into());
+    let mut told = false;
     if let Some(r) = &rival {
         let behind = r.cs - me.cs;
-        fix(foe.is_some_and(|f| f.1 != "UTILITY" && f.1 != "JUNGLE") && behind >= 30 && behind * 5 >= r.cs, format!("{behind} minions behind {{{}}}", r.champ), format!("That’s about {} gold. Pick up the waves nobody is standing in before you join a fight.", gold(behind * 20)));
+        told = lane != "UTILITY" && lane != "JUNGLE" && behind >= 30 && behind * 5 >= r.cs;
+        fix(told, format!("{behind} minions behind {{{}}}", r.champ), format!("That’s about {} gold. Pick up the waves nobody is standing in before you join a fight.", gold(behind * 20)));
         fix(secs > 900 && r.vision >= me.vision * 2 && r.vision - me.vision >= 10, format!("Your vision score was {}, {{{}}} had {}", me.vision, r.champ, r.vision), "Use your trinket whenever it’s ready, and buy a Control Ward when you’re back in base.".into());
     }
     fix(again >= 3, format!("You died again within a minute {again} times"), "Wait for your team before you walk back in.".into());
     fix(kill_share < normal - 0.12 && kills >= 10, format!("You were part of only {:.0}% of your team’s kills", kill_share * 100.0), format!("About {:.0}% is usual. Stay closer to your team, since even one hit counts as an assist.", normal * 100.0));
+    if let Some((by, at)) = far(1).filter(|_| !won) {
+        let after = deaths.iter().filter(|d| **d > at).count();
+        fix(after >= 3, format!("Your team was {} gold ahead at minute {}", gold(by), (at + 30) / 60), format!("You died {after} times after that. When you’re ahead, wait for your whole team before you fight."));
+    }
     fix(late >= 3, format!("{late} deaths in the last 3 minutes"), "You wait longest to come back at the end, so that’s when a death costs the most.".into());
-    if let Some(f) = form.filter(|f| *f <= -0.25) { fix(true, format!("{:.0}% less damage a minute than usual", -f * 100.0), format!("You did {} a minute here, and {} in your last games.", gold(per_min(me.damage, secs) as i64), gold(usual as i64))); }
+    if rift && ours.len() == 5 {
+        let early = deaths.iter().filter(|at| **at < 600).count();
+        fix(early >= 3, format!("{early} deaths in the first 10 minutes"), "Early deaths cost you minions and levels. Play it safer until your first item is done.".into());
+        // Only when you had it just before you died. Any longer ago, you may have been back to buy.
+        let purse = deaths.iter().filter_map(|at| { let f = line["frames"].as_array()?.iter().rev().find(|f| (0..=40).contains(&(at - f["timestamp"].as_i64().unwrap_or(i64::MAX / 2) / 1000)))?; f["participantFrames"].as_object()?.values().find(|p| p["participantId"].as_i64() == Some(id))?["currentGold"].as_i64() }).max().unwrap_or(0);
+        fix(purse >= 2000, format!("You died with {} gold to spend", gold(purse)), "That’s most of an item. Go back and buy it before the next fight.".into());
+        if let Some((mine, most, place)) = farm { fix(!told && secs > 900 && mine <= most * 0.8, format!("{mine:.1} minions a minute"), format!("About {most:.1} is usual {place}. {}", if lane == "JUNGLE" { "Clear your camps between fights." } else { "Pick up the waves nobody is standing in." })); }
+        fix(lane == "UTILITY" && secs > 1200 && mine["stats"]["visionWardsBoughtInGame"] == 0, "You didn’t buy a Control Ward".into(), "Nearly every support buys at least one. Put it where they have to walk past.".into());
+    }
+    if let Some(f) = form.filter(|f| *f <= -0.25) { fix(true, format!("{:.0}% less damage a minute than usual", -f * 100.0), format!("You did {} a minute here, and {} in your last games.", gold(per_min(me.damage, secs) as i64), gold(usual_damage as i64))); }
+    // Last, as nearly every game has such a stretch, and the others say more about what to do.
+    if let Some((x, died)) = story.as_ref().and_then(|s| swing(s, false, much)).map(|x| (x, between(x, true))).filter(|x| x.1 > 0) {
+        fix(true, format!("M{} cost you the most", stretch(x)), format!("They gained {} gold on your team, and you died {}. That’s the part to watch in the replay.", gold(x.2), match died { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") }));
+    }
     // Without any damage you weren't really there.
     if remake || me.damage == 0 { good.clear(); work.clear(); }
     work.truncate(3);
@@ -221,7 +290,7 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
 
 /// What your last games of one kind have in common.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct Look { pub games: i64, /** as in `Seen` */ pub parts: [f64; 7], pub kill_share: f64, pub good: Vec<Note>, pub work: Vec<Note> }
+pub struct Look { pub games: i64, /** as in `Seen` */ pub parts: [f64; 7], pub kill_share: f64, pub good: Vec<Note>, pub work: Vec<Note>, /** the weakest spot in one line, to keep in mind before the next game. Empty when nothing is weak */ pub mind: String }
 /// How many games it looks at, and how many it needs before it says something.
 pub const LAST: usize = 20;
 const ENOUGH: usize = 5;
@@ -236,6 +305,8 @@ pub fn look(games: &[(&Seen, i64, bool)]) -> Look {
     let rift: Vec<_> = games.iter().filter(|g| g.2).collect();
     l.parts[6] = rift.iter().map(|g| g.0.parts[6]).sum::<f64>() / rift.len().max(1) as f64;
     if games.len() < ENOUGH { return l; }
+    // Games read by an older Peel don't say what was usual in them.
+    let normal_in = |g: &(&Seen, i64, bool)| if g.0.usual[0] > 0.0 { g.0.usual } else { usual(g.2, "", 5) };
     let off = |i: usize| format!("{:.0}%", (l.parts[i] - 1.0).abs() * 100.0);
     // Each with how unusual it is: healing differs a lot between players, gold hardly. Measured over the same 140 players.
     let far = |i: usize, spread: f64| (l.parts[i] - 1.0) / spread;
@@ -247,19 +318,28 @@ pub fn look(games: &[(&Seen, i64, bool)]) -> Look {
         (far(4, 0.09), "You earn well", format!("You earn {} more than an even share of your team’s gold.", off(4))),
         (-far(5, 0.25), "You stay alive", format!("Your deaths are {} below an even share of your team’s.", off(5))),
     ];
-    let normal = mean(&|g| usual_kills(g.2));
+    let normal = mean(&|g| normal_in(g)[0]);
     let there = (l.kill_share - normal) / 0.13;
     good.push((there, "You’re there for the fights", format!("You’re part of {:.0}% of your team’s kills. About {:.0}% is usual.", l.kill_share * 100.0, normal * 100.0)));
     let (deaths, free) = (games.iter().map(|g| g.1).sum::<i64>(), games.iter().map(|g| g.0.free).sum::<i64>());
-    let nothing = free as f64 / deaths.max(1) as f64;
+    let (nothing, wasted) = (free as f64 / deaths.max(1) as f64, games.iter().map(|g| g.1 as f64 * normal_in(g)[1]).sum::<f64>() / deaths.max(1) as f64);
+    if deaths >= 15 { good.push(((wasted - nothing) / 0.12, "Your deaths pay off", format!("In {:.0}% of them, someone on their team died too. About {:.0}% is usual.", (1.0 - nothing) * 100.0, (1.0 - wasted) * 100.0))); }
     let mut work: Vec<(f64, &str, String)> = vec![
         (far(5, 0.25), "You die more than your teammates", format!("Your deaths are {} above an even share of your team’s. Back off once your health or your escape is gone.", off(5))),
         (-there, "You miss some of the fights", format!("You’re part of {:.0}% of your team’s kills, and about {:.0}% is usual. Stay closer to your team.", l.kill_share * 100.0, normal * 100.0)),
-        (if deaths >= 15 { (nothing - 0.34) / 0.12 } else { 0.0 }, "Your deaths get too little back", format!("For {:.0}% of them, nobody on their team died in return. A third is normal. Go in when your team can follow.", nothing * 100.0)),
+        (if deaths >= 15 { (nothing - wasted) / 0.12 } else { 0.0 }, "Your deaths get too little back", format!("In {:.0}% of your deaths, nobody on their team died in return. About {:.0}% is usual. Go in when your team can follow.", nothing * 100.0, wasted * 100.0)),
     ];
+    let first = games.iter().fold([0, 0], |a, g| [a[0] + g.0.first[0], a[1] + g.0.first[1]]);
+    if first[1] >= 20 { let part = first[0] as f64 / first[1] as f64; work.push(((part - 0.2) / 0.08, "You’re often the first to fall", format!("You die first in {:.0}% of your team’s fights, and 20% would be an even share. Let someone tougher go in before you.", part * 100.0))); }
     if rift.len() >= ENOUGH {
         let vision = l.parts[6];
         work.push(((0.8 - vision) / 0.3, "Your team wards more than you do", format!("Your vision score is {:.0}% below an even share of your team’s. Use your trinket whenever it’s ready.", (1.0 - vision) * 100.0)));
+        let farm: Vec<f64> = rift.iter().filter_map(|g| g.0.farm).collect();
+        if farm.len() >= ENOUGH {
+            let part = farm.iter().sum::<f64>() / farm.len() as f64 - 1.0;
+            good.push((part / 0.12, "You farm well", format!("You get {:.0}% more minions than is usual in your lane.", part * 100.0)));
+            work.push((-part / 0.12, "You leave minions behind", format!("You get {:.0}% fewer minions than is usual in your lane. Pick up the waves nobody is standing in.", -part * 100.0)));
+        }
         let lanes: Vec<i64> = rift.iter().filter_map(|g| g.0.lane).collect();
         if lanes.len() >= ENOUGH {
             let ahead = lanes.iter().sum::<i64>() / lanes.len() as i64;
@@ -267,8 +347,9 @@ pub fn look(games: &[(&Seen, i64, bool)]) -> Look {
             work.push((-ahead as f64 / 400.0, "You fall behind in lane", format!("After 10 minutes you’re {} gold behind on average. Last hits are worth more than a risky fight there.", gold(ahead.abs()))));
         }
     }
-    let best = |mut v: Vec<(f64, &str, String)>| { v.retain(|x| x.0 >= 0.25); v.sort_by(|a, b| b.0.total_cmp(&a.0)); v.into_iter().take(2).map(|x| Note { head: x.1.into(), why: x.2 }).collect() };
+    let best = |mut v: Vec<(f64, &str, String)>| { v.retain(|x| x.0 >= 0.25); v.sort_by(|a, b| b.0.total_cmp(&a.0)); v.into_iter().take(3).map(|x| Note { head: x.1.into(), why: x.2 }).collect() };
     (l.good, l.work) = (best(good), best(work));
+    l.mind = l.work.first().map(|n| n.why.clone()).unwrap_or_default();
     // There is always a next step, also when nothing is weak.
     let each = |x: i64| x as f64 / count;
     if l.work.is_empty() && each(free) >= 1.5 { l.work.push(Note { head: "Get more out of your deaths".into(), why: format!("{:.0} of your {:.0} deaths a game get nothing back. That’s normal, so fewer would put you ahead of most.", each(free), each(deaths)) }); }

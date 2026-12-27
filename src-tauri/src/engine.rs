@@ -448,8 +448,9 @@ impl<R: Runtime> Engine<R> {
         let r = report::read(game, line, &self.games_of(me), me, tiers)?;
         if settled(game, line) {
             let whole = !tiers.is_empty() || report::aram(game);
+            let new = store().made(me, id) < damage::SINCE;
             store().put_report(me, id, &r, whole);
-            if whole { self.learn(std::slice::from_ref(game)); }
+            if whole && new { self.learn(std::slice::from_ref(game)); }
         }
         Some(r)
     }
@@ -739,7 +740,6 @@ impl<R: Runtime> Engine<R> {
         // `need` must arrive before the screen is complete. `soon` is fetched early so the next step opens instantly.
         let (mut need, mut soon) = (vec![], vec![]);
         // What you are good at: enough mastery to know the champion, and your own games on it.
-        let comfort: HashSet<i64> = self.book.read().unwrap().me().map(|m| m.points.iter().filter(|p| *p.1 > 15_000).map(|p| *p.0).collect()).unwrap_or_default();
         let own = |c: i64| self.book.read().unwrap().me().and_then(|m| m.record(c, aram));
 
         // League can go on listing the cards after you have picked one of them.
@@ -754,7 +754,7 @@ impl<R: Runtime> Engine<R> {
             // The Mayhem list is in the app, so nothing has to arrive first. The builds are fetched for after a swap.
             for &c in &ids { if mode == "mayhem" { &mut soon } else { &mut need }.push(Want::build(true, "", c)); }
             let coming = need.iter().any(|w| st.waiting(w));
-            let why = |styles: &[opgg::Style], c: i64| advise::aram_why(styles, own(c), comfort.contains(&c));
+            let why = |styles: &[opgg::Style], c: i64| advise::aram_why(styles, own(c));
             sel.bench = if mode == "mayhem" { advise::mayhem_picks(&ids, &advise::copied("mayhem", &s.champs).champs, |c| why(&[], c)) }
                 else { advise::aram_picks(&ids, |c| { let b = st.build(&Want::build(true, "", c))?; Some((b.rate, b.games, why(&b.styles, c))) }, coming, &advise::copied("aram", &s.champs).champs, |c| why(&[], c)) };
             if !coming { sel.best = advise::best(&sel.bench, champ, sel.offered, name); }
@@ -779,7 +779,9 @@ impl<R: Runtime> Engine<R> {
                 need.push(w);
             }
             let can = self.pickable.read().unwrap().clone();
-            sel.picks = advise::picks(&base, (foe > 0).then(|| (name(foe), against.as_slice())), |c| !taken.contains(&c) && (can.is_empty() || can.contains(&c)), &comfort, 3);
+            let short = advise::short_of(&d.allies.iter().filter(|x| !x.me).map(|x| (s.champs.get(&x.champ), x.role.as_str())).collect::<Vec<_>>());
+            sel.picks = advise::picks(&base, (foe > 0).then(|| (name(foe), against.as_slice())), |c| !taken.contains(&c) && (can.is_empty() || can.contains(&c)),
+                |c| short.filter(|x| s.champs.get(&c).is_some_and(|c| advise::magical(c) == x.0)).map(|x| (x.1, if x.0 { "magic" } else { "physical" })), 3);
             if d.pick.is_some() { sel.free = sel.picks.iter().map(|p| p.champ).collect(); }
             if !need.iter().any(|w| st.waiting(w)) { sel.best = sel.picks.first().map(|p| advise::Best { champ: p.champ, ..Default::default() }); }
             if d.step != "pick" {
@@ -820,7 +822,7 @@ impl<R: Runtime> Engine<R> {
             let team: Vec<&Champ> = d.allies.iter().filter(|x| !x.me && x.champ > 0).filter_map(|x| s.champs.get(&x.champ)).collect();
             let list = if mode == "mayhem" { advise::copied("mayhem", &s.champs).champs } else { vec![] };
             let (grade, rate, games, rank) = list.iter().position(|p| p.champ == mind).map_or((' ', b.rate, b.games, b.rank), |i| (list[i].grade, list[i].rate, list[i].games, i as i64 + 1));
-            sel.about = Some(About { champ: mind, grade, rate, games, rank, of: s.champs.len(), styles: b.styles, mine: own(mind), points: self.book.read().unwrap().me().and_then(|m| m.points.get(&mind).copied()).unwrap_or(0), fit: advise::team_fit(c, &team) });
+            sel.about = Some(About { champ: mind, grade, rate, games, rank, of: s.champs.len(), styles: b.styles, mine: own(mind), points: self.book.read().unwrap().me().and_then(|m| m.points.get(&mind).copied()).unwrap_or(0), fit: advise::team_fit(c, &team, mode == "rift") });
         }
         if mode == "mayhem" { if let Some(c) = s.champs.get(&champ) { need.push(Want::Cards(champ)); sel.augments = advise::tier_list(c, &self.cards(champ)); } }
         sel.waiting = need.iter().any(|w| st.waiting(w));

@@ -57,7 +57,7 @@
         <img src={peel.face(foe)} alt="" width="72" height="72" in:fly={{ x: -12, duration: 320, easing: cubicOut }} />
         <div class="say" in:fade={{ duration: 220 }}>
           <h3>Against {peel.name(foe)}</h3>
-          {#if !matchup || matchup.waiting}<span class="ghost" style:height="40px"></span>
+          {#if !matchup || matchup.waiting}<p class="wait" role="status">Loading the tip for this matchup…</p>
           {:else}<p>{matchup.tip || plain(one.feel)}</p>{/if}
         </div>
         {#if matchup?.runes}<div class="rune" in:fade={{ duration: 220 }}><img src={peel.runeIcon(matchup.runes.page.perks[0])} alt="" width="48" height="48" /><span><strong>{peel.rune(matchup.runes.page.perks[0])}</strong><span class="soft num">{pct(matchup.runes.wins / matchup.runes.games)} in {matchup.runes.games.toLocaleString("en")} games</span></span></div>{/if}

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 /// Raise the number when `Hits` changes meaning.
 pub const KIND: &str = "damage-1";
+/// Your own games that were read with this `report::MADE` or a later one are in the sums already, and must not be counted twice. Set it to the newest when `KIND` changes and everything is counted anew.
+pub const SINCE: i64 = 2;
 /// Damage to champions over some games: physical, magic and true.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hits { pub kinds: [f64; 3], pub minutes: f64, pub games: f64 }

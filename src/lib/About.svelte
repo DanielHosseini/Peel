@@ -12,7 +12,7 @@
   <dl in:fly={{ y: 10, duration: 320, easing: cubicOut }}>
     <div><dt>{peel.name(a.champ)}</dt><dd><b class="num">{pct(a.rate)}</b> <span class="soft">{a.grade?.trim() ? `Tier ${a.grade} in Mayhem, number ${a.rank} of ${a.of}` : `${gold(a.games)} games${a.rank ? `, ${a.rank} of ${a.of}` : ""}`}</span></dd></div>
     {#if gap}<div><dt>Best played as</dt><dd><b>{styles[0].name}</b> <span class="soft num">{pct(styles[0].rate)}, {styles[1].name.toLowerCase()} {pct(styles[1].rate)}{a.grade?.trim() ? " in normal ARAM" : ""}</span></dd></div>{/if}
-    <div><dt>Your record</dt><dd>{#if a.mine}<b class="num">Won {a.mine[0]} of {a.mine[1]}</b>{:else}<b>No recent games</b>{/if} <span class="soft num">{a.points ? `${mastery(a.points)} mastery` : "New to you"}</span></dd></div>
+    <div><dt>Your record</dt><dd>{#if a.mine}<b class="num">Won {a.mine[0]} of {a.mine[1]}</b>{:else}<b>No recent games</b>{/if} <span class="soft num">{a.points ? `${mastery(a.points)} mastery` : "No mastery"}</span></dd></div>
     {#if a.fit.length}<div class="fit"><dt>With your team</dt>{#each a.fit as f (f)}<dd>{f}</dd>{/each}</div>{/if}
   </dl>
 {/key}

@@ -10,22 +10,38 @@ fn pct(x: f64) -> String { format!("{:.0}%", x * 100.0) }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Pick { pub champ: i64, pub rate: f64, pub games: i64, pub why: String, /** letter and place in the Mayhem list, ' ' and 0 elsewhere */ pub grade: char, pub place: i64 }
 
-/// `foe` is your lane opponent, with how every champion in the lane did against them.
-pub fn picks(base: &[Rate], foe: Option<(&str, &[Rate])>, allowed: impl Fn(i64) -> bool, comfort: &HashSet<i64>, n: usize) -> Vec<Pick> {
+/// How much more or less a team on the Rift wins by how many of its five champions deal magic damage, on top of how good those champions are.
+/// Measured on 27 December 2026 in 48,121 ranked games of 2023, Silver to Diamond, with `magical` as it is here, and about the same in every rank. In the same games it made no difference
+/// whether anyone can stand in front, how much crowd control there is, or whether carries have someone who heals them. No collection of ARAM games is large enough to tell. Only 11 teams had magic damage on all five, so the last number is a careful guess.
+const MIX: [f64; 6] = [-0.038, -0.022, 0.007, 0.003, -0.045, -0.07];
+/// What kind of damage your team on the Rift is short of, true for magic, and how much a champion who brings it is worth. `team` is the other four, each with their lane.
+/// Those who haven't picked count by how often their lane goes to someone with magic damage. Nothing as long as it hardly matters.
+pub fn short_of(team: &[(Option<&Champ>, &str)]) -> Option<(bool, f64)> {
+    if team.len() != 4 { return None; }
+    let mut odds = [1.0, 0.0, 0.0, 0.0, 0.0];
+    for (c, lane) in team {
+        let p = c.map_or(match *lane { "TOP" => 0.26, "JUNGLE" => 0.33, "MIDDLE" => 0.68, "BOTTOM" => 0.05, "UTILITY" => 0.88, _ => 0.44 }, |c| magical(c) as i64 as f64);
+        for n in (0..5).rev() { odds[n] = odds[n] * (1.0 - p) + if n > 0 { odds[n - 1] * p } else { 0.0 }; }
+    }
+    let gain: f64 = odds.iter().enumerate().map(|(n, o)| o * (MIX[n + 1] - MIX[n])).sum();
+    (gain.abs() >= 0.015).then_some((gain > 0.0, gain.abs()))
+}
+
+/// `foe` is your lane opponent, with how every champion in the lane did against them. `brings` is for a champion with the damage your team is short of: how much that is worth, and which kind.
+pub fn picks(base: &[Rate], foe: Option<(&str, &[Rate])>, allowed: impl Fn(i64) -> bool, brings: impl Fn(i64) -> Option<(f64, &'static str)>, n: usize) -> Vec<Pick> {
     let total: i64 = base.iter().map(|r| r.games).sum();
     let floor = 100.max(total / 400);
     let mut out: Vec<(f64, Pick)> = base.iter().filter(|r| r.games >= floor && allowed(r.champ)).map(|r| {
         let own = steady(r.wins, r.games, 0.5, 400.0);
-        let known = comfort.contains(&r.champ);
         let (mut score, mut rate) = (own, own);
-        let mut why: String = if known { "You already know this one".into() } else if r.picked < 0.01 { "Rarely picked".into() } else { format!("Picked in {} of games", pct(r.picked)) };
+        let mut why: String = if r.picked < 0.01 { "Rarely picked".into() } else { format!("Picked in {} of games", pct(r.picked)) };
         if let Some((name, v)) = foe.and_then(|(n, rows)| Some((n, rows.iter().find(|v| v.champ == r.champ)?))) {
             let into = steady(v.wins, v.games, own, 400.0);
             (score, rate) = (into, into);
             why = if into >= 0.515 { format!("Beats {name}") } else if into >= 0.495 { format!("Even into {name}") } else { format!("Struggles into {name}") };
-            if known { why += ", and you know it"; }
-        }
-        if known { score += 0.012; }
+            if let Some((_, kind)) = brings(r.champ) { why += &format!(", and your team needs {kind} damage"); }
+        } else if let Some((_, kind)) = brings(r.champ) { why = format!("Your team needs {kind} damage"); }
+        score += brings(r.champ).map_or(0.0, |b| b.0);
         (score, Pick { champ: r.champ, rate, games: r.games, why, grade: ' ', place: 0 })
     }).collect();
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -319,15 +335,15 @@ pub fn two_ways(styles: &[crate::opgg::Style]) -> Vec<(String, f64)> {
 }
 
 /// Why an ARAM champion is or isn't for you, in a few words: the better way to play it, and your own record.
-pub fn aram_why(styles: &[crate::opgg::Style], mine: Option<[i64; 2]>, known: bool) -> String {
+pub fn aram_why(styles: &[crate::opgg::Style], mine: Option<[i64; 2]>) -> String {
     let style = two_ways(styles).first().map(|s| format!("wins {} as {}", pct(s.1), s.0));
-    let you = mine.filter(|m| m[1] >= 2).map(|m| format!("you won {} of {}", m[0], m[1])).or(known.then(|| "you know it".into()));
+    let you = mine.filter(|m| m[1] >= 2).map(|m| format!("you won {} of {}", m[0], m[1]));
     let t = [style, you].into_iter().flatten().collect::<Vec<_>>().join(", and ");
     t.chars().take(1).flat_map(char::to_uppercase).chain(t.chars().skip(1)).collect()
 }
 
-/// How you fit with the champions already on your team, from what their abilities do. At most two sentences.
-pub fn team_fit(me: &Champ, team: &[&Champ]) -> Vec<String> {
+/// How you fit with the champions already on your team, from what their abilities do. At most two sentences. On the Rift only what the results bear out counts as something your team lacks, see `MIX`.
+pub fn team_fit(me: &Champ, team: &[&Champ], rift: bool) -> Vec<String> {
     let first = |c: &Champ, t: &str| c.tags.first().is_some_and(|x| x == t);
     let carry = |c: &Champ| first(c, "Marksman") || (c.attack >= 8 && c.magic <= 5);
     let burst = |c: &Champ| first(c, "Mage") || first(c, "Assassin");
@@ -344,10 +360,15 @@ pub fn team_fit(me: &Champ, team: &[&Champ]) -> Vec<String> {
     // What the team lacks matters once most of it is known.
     if team.len() >= 3 {
         let all: Vec<&Champ> = team.iter().copied().chain([me]).collect();
-        if !all.iter().any(|c| front(c)) { out.push((2.8, "Nobody can stand in front yet".into())); } else if front(me) && !team.iter().any(|c| front(c)) { out.push((2.7, "You’re the only one who can stand in front".into())); }
-        if all.iter().all(|c| magical(c)) { out.push((2.4, "Your team only deals magic damage, so magic resist is all they need".into())); }
-        if !all.iter().any(|c| magical(c)) { out.push((2.4, "Your team only deals physical damage, so armor is all they need".into())); }
-        if all.iter().map(|c| c.locks).sum::<f64>() < 0.8 { out.push((2.0, "Your team has very little crowd control".into())); }
+        if !rift && !all.iter().any(|c| front(c)) { out.push((2.8, "Nobody can stand in front yet".into())); } else if front(me) && !team.iter().any(|c| front(c)) { out.push((2.7, "You’re the only one who can stand in front".into())); }
+        if all.iter().all(|c| magical(c)) { out.push((if rift { 3.1 } else { 2.4 }, "Your team only deals magic damage, so magic resist is all they need".into())); }
+        if !all.iter().any(|c| magical(c)) { out.push((if rift { 3.1 } else { 2.4 }, "Your team only deals physical damage, so armor is all they need".into())); }
+        if rift && all.len() == 5 {
+            let (magic, not): (Vec<&Champ>, Vec<&Champ>) = all.iter().copied().partition(|c| magical(c));
+            let mut only = |v: &[&Champ], kind: &str, resist: &str| if let [c] = v { out.push((3.1, if c.id == me.id { format!("You’re the only one with {kind} damage, so {resist} works on everyone else") } else { format!("Only {} deals {kind} damage, so {resist} works on everyone else", c.name) })); };
+            only(&magic, "magic", "armor"); only(&not, "physical", "magic resist");
+        }
+        if !rift && all.iter().map(|c| c.locks).sum::<f64>() < 0.8 { out.push((2.0, "Your team has very little crowd control".into())); }
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.into_iter().take(2).map(|x| x.1).collect()

@@ -17,7 +17,7 @@ export type SpellNote = { spells: number[]; moved: boolean };
 export type About = { champ: number; grade?: string; rate: number; games: number; rank: number; of: number; styles: { name: string; games: number; wins: number }[]; mine: number[] | null; points: number; fit: string[] };
 export type Report = {
   won: boolean; remake: boolean; minutes: number; damage_share: number; kill_share: number; form: number | null; good: Note[]; work: Note[]; augments: number[]; seen: Seen; /** missing when League has no timeline of the game */ story: Story | null;
-  players: { champ: number; ours: boolean; me: boolean; kda: number[]; damage: number; taken: number; gold: number; heal: number; cc: number; cs: number; vision: number }[];
+  players: { champ: number; ours: boolean; me: boolean; kda: number[]; damage: number; taken: number; gold: number; heal: number; cc: number; cs: number; vision: number; /** damage to turrets, missing in games read before 27 December 2026 */ turrets?: number }[];
 };
 /** Something you did well or can work on. A champion is in there as {id}: show it with `say`. */
 export type Note = { head: string; why: string };
@@ -29,7 +29,7 @@ export type Story = {
   marks: { at: number; ours: boolean; what: string }[]; tale: string;
 };
 /** Your last games of one mode together. Without notes until there are five. */
-export type Look = Seen & { games: number; good: Note[]; work: Note[] };
+export type Look = Seen & { games: number; good: Note[]; work: Note[]; /** your weakest spot, for champion select */ mind: string };
 /** `keys` is empty when only the video explains it. */
 export type Combo = { kind: string; keys: string[]; name: string; video: string };
 export type SkillPlan = { champ: number; start: string[]; max: string[] };
@@ -59,7 +59,7 @@ export type Settings = { autoRunes: boolean; popUp: boolean; augments: boolean; 
   /** "auto" until Peel has seen in your games which key you use */ flash: "auto" | "left" | "right"; overlay: boolean; objectives: boolean; relics: boolean; trinket: boolean; items: boolean; skill: boolean; details: boolean; shortcut: string; closeToTray: boolean; startWithWindows: boolean; /** still has to explain Borderless */ windowTip: boolean; /** gets newer versions by itself */ updates: boolean };
 /** One of your own games. `at` is when it started. */
 export type Past = { id: number; at: number; mode: string; champ: number; won: boolean; remake: boolean; kda: number[]; secs: number; damage: number; cs: number; items: number[] };
-export type Mine = { games: Past[]; whole: boolean; points: Record<string, number>; rank: string; /** by mode, and "all" */ looks: Record<string, Look> };
+export type Mine = { games: Past[]; whole: boolean; points: Record<string, number>; rank: string; /** by mode, "rift" for all with lanes, and "all" */ looks: Record<string, Look> };
 export type Placed = { champ: number; role: string; main: boolean; grade: string; rate: number; games: number; picked: number; banned: number };
 /** A letter of " " means that the list has only an order. */
 export type Board = { patch: string; champs: Placed[] };

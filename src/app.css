@@ -38,6 +38,11 @@ h2 .soft { margin-left: var(--s2); font-weight: 450; font-stretch: 100%; letter-
 /* Grey blocks that stand in for something still loading. */
 @keyframes breathe { to { opacity: 0.45; } }
 .ghost { display: block; border-radius: 12px; background: var(--panel); animation: breathe 1.4s ease-in-out infinite alternate; }
+/* Says in words what is still loading. It comes a moment late, so an answer that is there at once doesn't make it flash. On a panel a `.ghost` can't be seen, as both have the same colour. */
+.wait { display: flex; align-items: center; gap: var(--s2); animation: arrive 200ms 200ms backwards; }
+.wait::before { content: ""; flex: none; width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: turn 800ms linear infinite; }
+@keyframes arrive { from { opacity: 0; } }
+@keyframes turn { to { transform: rotate(1turn); } }
 /* A few big numbers with what they mean below. */
 .facts { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6); margin: 0; }
 .facts div { display: flex; flex-direction: column; }
@@ -58,4 +63,4 @@ h2 .soft { margin-left: var(--s2); font-weight: 450; font-stretch: 100%; letter-
 ::view-transition-old(champ-name), ::view-transition-new(champ-name) { width: auto; height: 100%; }
 /* The tier letters, S to D. */
 .t0 { background: var(--tier-s); } .t1 { background: var(--good); } .t2 { background: var(--soft); } .t3 { background: var(--tier-c); } .t4 { background: var(--them); }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }

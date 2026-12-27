@@ -263,6 +263,9 @@ fn whole_games_are_kept_and_read_once() {
     let r = Report { won: true, minutes: 20, seen: seen(0.6), ..Default::default() };
     assert!(db.put_report("me", 3, &r, true) && db.put_report("me", 4, &r, false) && db.put_report("me", 99, &r, true));
     assert_eq!((db.unread("me", 100), db.unread("other", 100)), (vec![5, 4, 2, 1], vec![3]), "4 lacked something, and the other account has its own");
+    // Everyone's damage in a game is added up once, also when a newer Peel reads the game again and that goes wrong the first time.
+    assert_eq!((db.made("me", 3), db.made("me", 4), db.made("me", 5), db.made("me", 99)), (report::MADE, 0, 0, 0));
+    assert!(db.put_report("me", 3, &r, false) && db.made("me", 3) == report::MADE - 1 && report::MADE > damage::SINCE && db.put_report("me", 3, &r, true));
     // The list is written again after every game, and must not undo what was read.
     assert!(db.put_me("me", &me));
     drop(db);

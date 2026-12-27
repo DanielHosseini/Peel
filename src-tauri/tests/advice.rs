@@ -90,17 +90,35 @@ fn r(champ: i64, games: i64, wins: i64) -> Rate { Rate { champ, games, wins, rol
 
 #[test]
 fn small_samples_do_not_win() {
-    let p = picks(&[r(1, 130, 120), r(2, 90_000, 46_800), r(3, 5, 5)], None, |_| true, &HashSet::new(), 3);
+    let p = picks(&[r(1, 130, 120), r(2, 90_000, 46_800), r(3, 5, 5)], None, |_| true, |_| None, 3);
     assert!(p.iter().all(|x| x.champ != 3 && x.champ != 1), "too rare to recommend: {p:?}");
-    let q = picks(&[r(1, 130, 120), r(2, 900, 490)], None, |_| true, &HashSet::new(), 3);
+    let q = picks(&[r(1, 130, 120), r(2, 900, 490)], None, |_| true, |_| None, 3);
     assert!(q[0].rate < 0.62, "120 of 130 must not read as 92%: {q:?}");
 }
 
 #[test]
 fn counters_change_the_order_and_say_why() {
     let base = [r(1, 100_000, 51_000), r(2, 100_000, 50_500)];
-    let p = picks(&base, Some(("Caitlyn", &[r(1, 6000, 2700), r(2, 6000, 3300)])), |_| true, &HashSet::new(), 2);
+    let p = picks(&base, Some(("Caitlyn", &[r(1, 6000, 2700), r(2, 6000, 3300)])), |_| true, |_| None, 2);
     assert_eq!((p[0].champ, p[0].why.as_str(), p[1].why.as_str()), (2, "Beats Caitlyn", "Struggles into Caitlyn"));
+}
+
+/// The one thing about a team that shows in the results of real games.
+#[test]
+fn picks_bring_the_damage_your_team_is_short_of() {
+    let s = statics();
+    let short = |team: [(&str, &str); 4]| short_of(&team.map(|(k, lane)| (s.champs.values().find(|c| c.key == k), lane)));
+    let physical = short([("Darius", "TOP"), ("Vi", "JUNGLE"), ("Jinx", "BOTTOM"), ("Lulu", "UTILITY")]).unwrap();
+    assert!(physical.0 && (physical.1 - 0.029).abs() < 1e-9, "one with magic damage isn't enough: {physical:?}");
+    assert!(!short([("Teemo", "TOP"), ("Lillia", "JUNGLE"), ("Ahri", "MIDDLE"), ("Lulu", "UTILITY")]).unwrap().0, "four are too many");
+    assert_eq!(short([("Darius", "TOP"), ("Lillia", "JUNGLE"), ("Jinx", "BOTTOM"), ("Lulu", "UTILITY")]), None, "either is fine");
+    for open in ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] { let others: Vec<_> = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"].into_iter().filter(|l| *l != open).map(|l| (None, l)).collect(); println!("{open}: {:?}", short_of(&others)); }
+    assert!(short_of(&[]).is_none());
+    // Only a good reason among others: it can't make a bad champion the best one.
+    let need = |c: i64| (c == 2).then_some((0.029, "magic"));
+    let v = |rate: i64, foe| picks(&[r(1, 100_000, 51_000), r(2, 100_000, rate)], foe, |_| true, need, 2);
+    assert_eq!((v(50_000, None)[0].champ, v(50_000, None)[0].why.as_str(), v(45_000, None)[0].champ), (2, "Your team needs magic damage", 1));
+    assert_eq!(v(50_000, Some(("Caitlyn", &[r(2, 6000, 3300)][..])))[0].why, "Beats Caitlyn, and your team needs magic damage");
 }
 
 #[test]
@@ -692,13 +710,17 @@ fn chips_on_the_loading_screen_need_evidence() {
     let mut t: Vec<Person> = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"].iter().cycle().zip(1..=10).map(|(r, c)| usual(c, r)).collect();
     let with = |p: &mut Person, f: &dyn Fn(&mut lobby::Habits)| f(p.habits.as_mut().unwrap());
     with(&mut t[1], &|h| { h.lane = "TOP".into(); h.style.as_mut().unwrap().deaths = 3.0; });
-    with(&mut t[2], &|h| { h.on = 5; h.style = Some(lobby::Style { damage: 900.0, taken: 900.0, deaths: 1.0, vision: 1.5 }); });
+    with(&mut t[2], &|h| { h.on = 5; h.style = Some(lobby::Style { damage: 960.0, taken: 900.0, deaths: 1.0, vision: 1.5 }); });
     with(&mut t[4], &|h| h.style.as_mut().unwrap().vision = 1.4);
     t[3].points = Some(500); t[5].private = true; t[6].bot = true; t[7].habits = None; t[8].streak = -5;
     let c: Vec<Vec<String>> = lobby::chips(&t, &now("rift"), |c| format!("#{c}")).into_iter().map(|v| v.into_iter().map(|c| c.text).collect()).collect();
     assert_eq!(c, [vec!["Top main"], vec!["Usually top", "Dies a lot"], vec!["#3 main", "High damage", "Rarely dies"], vec!["New to #4", "Bot main"], vec!["Support main"], vec![], vec![], vec![], vec!["Lost the last 5", "Bot main"], vec!["Support main"]]);
     with(&mut t[4], &|h| h.on = 4);
     assert_eq!(lobby::chips(&t, &now("rift"), |c| format!("#{c}"))[4].len(), 1, "who plays one champion needs no lane as well");
+    // The same numbers say something else in another lane: a mid laner does more damage than most anyway, and a support has to ward more.
+    let lane = |role: &str, damage: f64, vision: f64| { let mut t = t.clone(); with(&mut t[8], &|h| { h.lane = role.into(); h.style = Some(lobby::Style { damage, taken: 600.0, deaths: 2.0, vision }); }); t[8].role = role.into(); t[8].streak = 0; lobby::chips(&t, &now("rift"), |c| format!("#{c}"))[8].iter().map(|c| c.text.clone()).collect::<Vec<_>>() };
+    assert_eq!((lane("MIDDLE", 850.0, 0.7), lane("JUNGLE", 850.0, 0.7)), (vec!["Mid main".to_string()], vec!["High damage".to_string(), "Jungle main".into()]));
+    assert_eq!((lane("BOTTOM", 600.0, 0.9), lane("JUNGLE", 600.0, 0.9), lane("UTILITY", 600.0, 2.0)), (vec!["Great vision".to_string(), "Bot main".into()], vec!["Jungle main".to_string()], vec!["Support main".to_string()]));
     // Three known players are too few to call anyone's damage high.
     assert!(lobby::chips(&t[..3], &now("rift"), |c| format!("#{c}")).iter().flatten().all(|c| c.text != "High damage"));
 }
@@ -917,23 +939,78 @@ fn what_to_work_on_comes_from_how_you_died() {
     assert!(heads(&[(100, 3, 1), (105, 1, 3)]).0.is_empty(), "nothing stands out, so nothing is said");
 }
 
+/// Two full teams on the Rift. You are the first player, `lanes` says who plays where, and everyone has the same numbers except for what `mine` changes.
+fn on_the_rift(mine: serde_json::Value, golds: &[(i64, i64, i64)], kills: &[(i64, i64, i64)], took: &[(i64, i64)], usual: Option<i64>) -> report::Report {
+    // Jinx, Darius, Vi, Ahri and Lulu against the same five.
+    let team = [222, 122, 254, 103, 117];
+    let row = |lane: i64| opgg::Rate { champ: team[lane as usize], games: 50_000, wins: 25_000, role: 0.95, ..Default::default() };
+    let tiers: Tiers = [("BOTTOM", 0), ("TOP", 1), ("JUNGLE", 2), ("MIDDLE", 3), ("UTILITY", 4)].into_iter().map(|(l, i)| (l.to_string(), vec![row(i)])).collect();
+    let game = json!({ "gameId": 1, "gameMode": "CLASSIC", "queueId": 420, "mapId": 11, "gameDuration": 1800, "participantIdentities": (1..11).map(|i| json!({ "participantId": i, "player": { "puuid": format!("p{i}") } })).collect::<Vec<_>>(),
+        "participants": (1..11).map(|i: i64| { let mut s = json!({ "win": i < 6, "kills": 2, "deaths": 2, "assists": 2, "totalDamageDealtToChampions": 9000, "totalDamageTaken": 9000, "goldEarned": 9000, "totalMinionsKilled": 200, "visionScore": 20, "visionWardsBoughtInGame": 1 });
+            if i == 1 { for (k, v) in mine.as_object().unwrap() { s[k] = v.clone(); } }
+            json!({ "participantId": i, "teamId": if i < 6 { 100 } else { 200 }, "championId": team[(i as usize - 1) % 5], "stats": s }) }).collect::<Vec<_>>() });
+    let line = json!({ "frames": (0..31).map(|m: i64| { let at = golds.iter().rev().find(|g| g.0 <= m); json!({ "timestamp": m * 60_000,
+        "participantFrames": (1..11).map(|i: i64| (i.to_string(), json!({ "participantId": i, "totalGold": 1000 + m * 300 + if i == 2 { at.map_or(0, |g| g.1) } else { 0 }, "currentGold": if i == 1 { at.map_or(0, |g| g.2) } else { 0 } }))).collect::<serde_json::Map<_, _>>(),
+        "events": kills.iter().filter(|k| k.0 / 60 == m).map(|k| json!({ "type": "CHAMPION_KILL", "timestamp": k.0 * 1000, "killerId": k.1, "victimId": k.2, "assistingParticipantIds": [], "position": { "x": 100, "y": 100 } }))
+            .chain(took.iter().filter(|k| k.0 / 60 == m).map(|k| json!({ "type": "BUILDING_KILL", "buildingType": "TOWER_BUILDING", "teamId": k.1, "killerId": 6, "timestamp": k.0 * 1000 }))).collect::<Vec<_>>() }) }).collect::<Vec<_>>() });
+    let past = json!({ "games": { "games": (0..usual.map_or(0, |_| 8)).map(|i| json!({ "gameId": 50 + i, "gameMode": "CLASSIC", "queueId": 420, "gameDuration": 1800, "participants": [{ "stats": { "totalDamageDealtToChampions": usual } }] })).collect::<Vec<_>>() } });
+    report::read(&game, &line, &past, "p1", &tiers).unwrap()
+}
+
+#[test]
+fn a_rift_game_has_more_to_say() {
+    let say = |v: &[report::Note]| v.iter().map(|n| format!("{} | {}", n.head, n.why)).collect::<Vec<_>>();
+    let quiet = on_the_rift(json!({}), &[], &[], &[], None);
+    assert_eq!((quiet.seen.usual[0], quiet.seen.farm.map(|f| (f * 100.0).round())), (0.48, Some(95.0)), "a bot laner is part of fewer kills than a support");
+    // What went well.
+    let good = |mine, golds: &[_], kills: &[_], usual| say(&on_the_rift(mine, golds, kills, &[], usual).good);
+    assert!(good(json!({ "totalMinionsKilled": 260 }), &[], &[], None).contains(&"60 minions ahead of {222} | That’s about 1.2k gold.".into()));
+    assert!(good(json!({ "totalMinionsKilled": 260 }), &[], &[], None).contains(&"8.7 minions a minute | About 7.0 is usual in the bot lane.".into()));
+    assert!(good(json!({ "damageDealtToTurrets": 6000 }), &[], &[], None).contains(&"Most damage to turrets in the game | 6.0k. The next best had 0.".into()));
+    assert!(good(json!({ "visionScore": 41 }), &[], &[], None).iter().any(|g| g.starts_with("Your vision score was 41, {222} had 20")));
+    assert!(good(json!({ "largestKillingSpree": 7 }), &[], &[], None).iter().any(|g| g.starts_with("7 kills in a row without dying")));
+    assert!(good(json!({}), &[], &[], Some(6000)).iter().any(|g| g.starts_with("50% more damage a minute than usual")));
+    assert!(good(json!({}), &[(10, -4000, 0), (11, -3500, 0), (20, 0, 0)], &[(1100, 1, 6), (1300, 1, 7), (1310, 3, 8)], None).contains(&"You came back from 4.0k gold behind | That was at minute 10. After that, you were part of 2 of your team’s 3 kills.".into()));
+    let five: Vec<_> = (1..6).flat_map(|i| [(i * 200, 6, 1), (i * 200 + 5, 2, 7)]).collect();
+    assert!(good(json!({ "deaths": 5 }), &[], &five, None).iter().any(|g| g.contains("You died 5 times, and 5 of those times someone on their team went down within 10 seconds too.")));
+    // What to work on.
+    let work = |mine, golds: &[_], kills: &[_], took: &[_]| say(&on_the_rift(mine, golds, kills, took, None).work);
+    assert!(work(json!({}), &[], &[(100, 6, 1), (300, 6, 1), (500, 6, 1)], &[]).iter().any(|w| w.starts_with("3 deaths in the first 10 minutes")));
+    assert!(work(json!({}), &[(15, 0, 2300), (16, 0, 0)], &[(910, 6, 1)], &[]).iter().any(|w| w.starts_with("You died with 2.3k gold to spend")));
+    assert!(!work(json!({}), &[(15, 0, 2300), (16, 0, 0)], &[(950, 6, 1)], &[]).iter().any(|w| w.contains("to spend")), "you may have been back to buy");
+    assert!(work(json!({ "totalMinionsKilled": 150 }), &[], &[], &[]).iter().any(|w| w.starts_with("50 minions behind {222}")));
+    let took = work(json!({}), &[], &[(700, 6, 1), (1000, 6, 1), (1300, 6, 1)], &[(720, 100), (1025, 100), (1310, 100)]);
+    assert!(took.contains(&"3 of your deaths cost an objective | They took a turret within 30 seconds of you dying. Play it safe when one of those is up next.".into()), "{took:?}");
+    let fell: Vec<_> = (0..4).flat_map(|i| [(700 + i * 200, 6, 1), (705 + i * 200, 6, 2), (710 + i * 200, 1, 7)]).collect();
+    assert!(work(json!({ "deaths": 4, "totalDamageTaken": 8000 }), &[], &fell, &[]).iter().any(|w| w.starts_with("You fell first in 4 of 4 fights")));
+    assert!(!work(json!({ "deaths": 4, "totalDamageTaken": 20_000 }), &[], &fell, &[]).iter().any(|w| w.contains("fell first")), "whoever takes the hits goes in first");
+    let lost = work(json!({ "win": false }), &[(12, 5000, 0), (13, 4500, 0), (20, -2000, 0)], &[(800, 6, 1), (1000, 6, 1), (1400, 6, 1)], &[]);
+    assert!(lost.iter().any(|w| w.starts_with("Your team was 5.0k gold ahead at minute 12 | You died 3 times after that.")), "{lost:?}");
+}
+
 #[test]
 fn your_last_games_show_what_you_are_good_at() {
-    let seen = |damage: f64, deaths: f64, kills: f64, free: i64, lane: Option<i64>| report::Seen { parts: [damage, 1.0, 1.0, 1.0, 1.0, deaths, 1.0], kill_share: kills, free, lane };
-    let of = |s: &report::Seen, n: usize, rift: bool| report::look(&vec![(s, 9, rift); n]);
+    let seen = |damage: f64, deaths: f64, kills: f64, free: i64, lane: Option<i64>| report::Seen { parts: [damage, 1.0, 1.0, 1.0, 1.0, deaths, 1.0], kill_share: kills, free, lane, ..Default::default() };
+    let of = |s: &report::Seen, n: usize, rift: bool| report::look(&vec![(s, 11, rift); n]);
     let heads = |v: &[report::Note]| v.iter().map(|n| n.head.clone()).collect::<Vec<_>>();
     let strong = of(&seen(1.5, 0.7, 0.7, 3, None), 30, false);
     assert_eq!((strong.games, heads(&strong.good), heads(&strong.work)), (20, vec!["You deal more than your share".to_string(), "You stay alive".into()], vec!["Get more out of your deaths".to_string()]));
     assert_eq!(strong.good[0].why, "You deal 50% more than an even share of your team’s damage.");
     let weak = of(&seen(1.0, 1.3, 0.7, 6, None), 10, false);
     assert_eq!((heads(&weak.work), weak.good.len()), (vec!["Your deaths get too little back".to_string(), "You die more than your teammates".into()], 0));
-    assert!(weak.work[0].why.starts_with("For 67% of them, nobody on their team died in return."));
+    assert!(weak.work[0].why.starts_with("In 55% of your deaths, nobody on their team died in return."));
     assert!(of(&seen(1.5, 1.5, 0.2, 9, None), 4, false).good.is_empty(), "four games say too little");
     let both = seen(1.0, 1.0, 0.7, 3, None);
     assert_eq!(report::look(&[(&both, 5, true), (&report::Seen { parts: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0], ..both.clone() }, 5, false)]).parts[6], 1.0, "ARAM has no vision, so it doesn't count there");
     // The same part of the kills is little in ARAM and a lot on the Rift.
     let half = seen(1.0, 1.0, 0.55, 3, Some(-300));
-    assert_eq!((heads(&of(&half, 8, false).work), heads(&of(&half, 8, true).good), heads(&of(&half, 8, true).work)), (vec!["You miss some of the fights".to_string()], vec!["You’re there for the fights".into()], vec!["You fall behind in lane".into()]));
+    assert_eq!((heads(&of(&half, 8, false).work), heads(&of(&half, 8, true).good), heads(&of(&half, 8, true).work)), (vec!["You miss some of the fights".to_string()], vec!["Your deaths pay off".into(), "You’re there for the fights".into()], vec!["You fall behind in lane".into()]));
+    // Every lane has its own measure, and who takes the hits may fall first.
+    let game = |usual: [f64; 2], first: [i64; 2], farm: Option<f64>| report::Seen { usual, first, farm, ..seen(1.0, 1.0, 0.45, 5, None) };
+    let (top, support) = (of(&game([0.37, 0.53], [0, 0], Some(1.2)), 8, true), of(&game([0.55, 0.53], [2, 5], Some(0.8)), 8, true));
+    assert_eq!((heads(&top.good), heads(&top.work)), (vec!["You farm well".to_string(), "Your deaths pay off".into(), "You’re there for the fights".into()], vec!["Get more out of your deaths".to_string()]));
+    assert_eq!(heads(&support.work), ["You’re often the first to fall", "You leave minions behind", "You miss some of the fights"]);
+    assert_eq!((support.mind.as_str(), top.mind.as_str()), ("You die first in 40% of your team’s fights, and 20% would be an even share. Let someone tougher go in before you.", ""), "only a real weakness is worth a reminder");
     // Kept with your games, and older files without it still open.
     let old: mine::Me = serde_json::from_value(json!({ "games": [{ "id": 5, "mode": "mayhem", "damage": 100, "kda": [1, 2, 3] }, { "id": 4, "mode": "arena", "damage": 100 }, { "id": 3, "mode": "aram", "damage": 100, "remake": true }] })).unwrap();
     assert_eq!(old.looks()["mayhem"].games, 0);
@@ -944,22 +1021,27 @@ fn your_last_games_show_what_you_are_good_at() {
 #[test]
 fn team_fit_names_real_combinations() {
     let s = statics();
-    let fit = |me: &str, team: &[&str]| { let f = team_fit(champ(&s, me), &team.iter().map(|k| champ(&s, k)).collect::<Vec<_>>()); println!("{me} with {team:?}: {f:?}"); f };
+    let fit = |me: &str, team: &[&str]| { let f = team_fit(champ(&s, me), &team.iter().map(|k| champ(&s, k)).collect::<Vec<_>>(), false); println!("{me} with {team:?}: {f:?}"); f };
     assert_eq!(fit("Malphite", &["Yasuo"])[0], "Your knock-ups let Yasuo use their ultimate");
     assert!(fit("Soraka", &["Jinx", "Ahri"])[0].contains("keep Jinx alive"));
     assert!(fit("Jinx", &["Lux", "Ezreal", "Ashe"])[0].contains("stand in front"));
     assert!(fit("Lux", &["Ahri", "Veigar", "Malphite"]).len() <= 2);
     assert!(fit("Garen", &[]).is_empty());
+    let rift = |me: &str, team: &[&str]| team_fit(champ(&s, me), &team.iter().map(|k| champ(&s, k)).collect::<Vec<_>>(), true);
+    assert_eq!(rift("Lux", &["Darius", "Vi", "Jinx", "Pyke"])[0], "You’re the only one with magic damage, so armor works on everyone else");
+    assert_eq!(rift("Teemo", &["Lillia", "Ahri", "Jinx", "Lulu"])[0], "Only Jinx deals physical damage, so magic resist works on everyone else");
+    assert!(rift("Jinx", &["Darius", "Vi", "Zed", "Pyke"])[0].starts_with("Your team only deals physical damage"));
+    assert!(rift("Jinx", &["Lux", "Ezreal", "Ashe"]).iter().all(|f| !f.contains("stand in front")), "it makes no difference there");
 }
 
 #[test]
 fn aram_cards_say_why() {
     let st = |n: &str, games, wins| Style { name: n.into(), games, wins };
     let malphite = [st("Mage", 44157, 20542), st("Tank", 26141, 14177)];
-    assert_eq!(aram_why(&malphite, Some([3, 5]), true), "Wins 54% as tank, and you won 3 of 5");
-    assert_eq!(aram_why(&malphite, None, false), "Wins 54% as tank");
-    assert_eq!(aram_why(&[st("Mage", 9000, 4500), st("Tank", 40, 40)], Some([1, 1]), true), "You know it", "forty games are not a way to play");
-    assert_eq!(aram_why(&[], None, false), "");
+    assert_eq!(aram_why(&malphite, Some([3, 5])), "Wins 54% as tank, and you won 3 of 5");
+    assert_eq!(aram_why(&malphite, None), "Wins 54% as tank");
+    assert_eq!(aram_why(&[st("Mage", 9000, 4500), st("Tank", 40, 40)], Some([1, 1])), "", "forty games are not a way to play, and one game is no record");
+    assert_eq!(aram_why(&[], None), "");
 }
 
 #[test]
@@ -1700,7 +1782,7 @@ fn control_and_front_line_are_real() {
     for k in ["Rumble", "KhaZix", "Naafiri", "Graves", "Samira"] { assert!(locks(k) < 0.35, "{k} {}", locks(k)); }
     for k in ["Vex", "Kennen", "Annie", "Braum", "Shyvana", "Leona", "Ahri"] { assert!(locks(k) >= 0.8, "{k} {}", locks(k)); }
     assert!(locks("Zoe") > 0.35, "sleep counts");
-    let fit = |me: &str, team: &[&str]| team_fit(champ(&s, me), &team.iter().map(|k| champ(&s, k)).collect::<Vec<_>>()).join(". ");
+    let fit = |me: &str, team: &[&str]| team_fit(champ(&s, me), &team.iter().map(|k| champ(&s, k)).collect::<Vec<_>>(), false).join(". ");
     for k in ["Zoe", "Karma", "Taliyah"] { assert!(fit(k, &["Jinx", "Ezreal", "Lux"]).contains("Nobody can stand in front yet"), "{k}"); }
     assert!(!fit("Samira", &["Yasuo"]).contains("knock-ups") && fit("Nautilus", &["Yasuo"]).contains("knock-ups"));
 }
