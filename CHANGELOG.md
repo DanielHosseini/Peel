@@ -4,11 +4,13 @@ The text below a version is also the text of its release.
 
 ## 0.2.0
 
+- **Builds:** When players build your champion in more than one way, you can choose one after you lock in, such as crit, lethality or AP. It goes first in League’s shop, and the others stay below it. If you don’t choose, Peel goes by your lane opponent and by whether the enemies deal magic or physical damage.
+- **Boots:** Until you have boots, the item tips in the game start with one or two pairs, and Peel says why they fit.
+- **Runes and summoner spells:** After you lock in, one click puts Peel’s spells in League. That also works when you opened Peel late or picked others yourself. If you pick or change a rune page before you lock in, Peel now leaves it alone. It also leaves the runes you set before a Swiftplay queue. In modes like URF, you now get your spells even when League is slow to answer.
+- **Champion select:** The win rate and place of your champion are now those of your lane. Before, they were those of all lanes together. On Summoner’s Rift, the suggested picks take into account whether your team needs magic or physical damage. When there’s no tip against your opponent, Peel reminds you what to work on, going by your last games.
 - **After a game:** There are 15 new tips under “What went well” and “What to work on”. Peel now notices when you came back from far behind, for example, or died with a lot of gold to spend. How many of your team’s kills it expects you to be part of now depends on your lane.
 - **Player names:** After a game, and in your older games, you see everyone’s name next to their champion. Peel saves the names with the game, so you also see them while League is closed. Your older games get theirs the next time you open League.
 - **Home:** You see whether you’re often the first to die in a fight, and on Summoner’s Rift how your minions compare with what’s usual in your lane.
-- **Champion select:** On Summoner’s Rift, the suggested picks take into account whether your team needs magic or physical damage. When there’s no tip against your opponent, Peel reminds you what to work on, going by your last games.
-- **Runes and summoner spells:** If you pick or change a rune page before you lock in, Peel now leaves it alone. It also leaves the runes you set before a Swiftplay queue. In modes like URF, you now get your spells even when League is slow to answer.
 - **Loading screen:** “High damage” and “Great vision” now depend on the lane someone plays, so mid laners don’t get “High damage” as easily.
 - **Matchups:** You can now see when the tip against a champion is still loading.
 - **ARAM tier list:** The win rates now come from the same stats as the tiers.
