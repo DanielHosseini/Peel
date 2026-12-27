@@ -76,6 +76,8 @@ fn one_champion_is_always_the_best() {
     assert_eq!(say(&[p(1, 0.53, 900, 0), p(2, 0.50, 900, 0)], 2, false), is(1, "Ashe is worth the swap", "It wins 53.0% of its games, and yours wins 50.0%."));
     assert_eq!(say(&[p(1, 0.53, 900, 0), p(2, 0.52, 900, 0)], 2, false).1, "Ashe is only slightly better than yours");
     assert_eq!(say(&[p(1, 0.6, 40, 0), p(2, 0.5, 900, 0)], 2, false), is(1, "Ashe looks better than yours", "There are too few games to be sure."));
+    assert_eq!(say(&[p(1, 0.6, 900, 0), p(2, 0.5, 0, 0)], 2, false).1, "Ashe looks better than yours", "nobody plays yours");
+    assert_eq!(say(&[p(1, 0.53, 0, 0), p(2, 0.50, 0, 0)], 2, false).1, "Ashe is worth the swap", "the copied list doesn't say how many games");
     assert_eq!(say(&[p(1, 0.53, 900, 0), p(2, 0.50, 900, 0)], 1, false), is(1, "You already have the best one", ""));
     assert_eq!(say(&[p(1, 0.53, 900, 0), p(2, 0.53, 900, 0)], 2, false), is(2, "You already have the best one", ""), "a tie is no reason to swap");
     assert_eq!(say(&[p(1, 0.53, 900, 0), p(2, 0.50, 900, 0)], 3, false), is(1, "Ashe is the best one here", ""), "nothing is known about yours");
@@ -1234,7 +1236,9 @@ fn copied_tier_lists_name_every_champion() {
         assert!(b.champs.is_sorted_by_key(|p| "SABCD ".find(p.grade).unwrap()), "{mode}: best first");
     }
     assert!(["aram", "mayhem"].iter().all(|m| copied(m, &s.champs).champs.iter().all(|p| p.grade != ' ' && p.rate > 0.4 && p.rate < 0.6)));
-    assert!(copied("aram", &s.champs).champs.iter().all(|p| p.games > 1000), "Mayhem's page does not say how many games");
+    let aram = copied("aram", &s.champs).champs;
+    let mean = aram.iter().map(|p| p.rate).sum::<f64>() / aram.len() as f64;
+    assert!((mean - 0.5).abs() < 0.01, "ARAM's win rates are real ones: {mean}");
     assert!(copied("solo", &s.champs).champs.is_empty());
 }
 

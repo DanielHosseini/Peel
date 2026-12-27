@@ -49,13 +49,13 @@ pub struct Board { pub patch: String, pub champs: Vec<Placed> }
 #[derive(serde::Deserialize)]
 struct Page { patch: String, champs: Vec<Line> }
 #[derive(serde::Deserialize)]
-struct Line { name: String, grade: String, #[serde(default)] rate: f64, #[serde(default)] picked: f64, #[serde(default)] games: i64 }
-/// The ARAM and Mayhem lists the owner copied, best first. A grade of ' ' means that the page gave no letter.
+struct Line { name: String, grade: String, #[serde(default)] rate: f64 }
+/// The ARAM and Mayhem lists the owner copied, best first. A grade of ' ' means that the page gave no letter. The pages don't say how many games.
 pub fn copied(mode: &str, champs: &HashMap<i64, crate::statics::Champ>) -> Board {
     static PAGES: LazyLock<HashMap<String, Page>> = LazyLock::new(|| serde_json::from_str(include_str!("../data/champions.json")).expect("bundled champion lists"));
     let Some(p) = PAGES.get(mode) else { return Board::default() };
     let ids: HashMap<&str, i64> = champs.iter().map(|(id, c)| (c.name.as_str(), *id)).collect();
-    Board { patch: p.patch.clone(), champs: p.champs.iter().filter_map(|l| Some(Placed { champ: *ids.get(l.name.as_str())?, role: String::new(), main: true, grade: l.grade.chars().next().unwrap_or(' '), rate: l.rate, games: l.games, picked: l.picked, banned: 0.0 })).collect() }
+    Board { patch: p.patch.clone(), champs: p.champs.iter().filter_map(|l| Some(Placed { champ: *ids.get(l.name.as_str())?, role: String::new(), main: true, grade: l.grade.chars().next().unwrap_or(' '), rate: l.rate, games: 0, picked: 0.0, banned: 0.0 })).collect() }
 }
 
 /// The champions you can have in Mayhem, best first by the Mayhem list: augments change who is strong, so ARAM's win rates would mislead.
@@ -94,7 +94,8 @@ pub fn best<'a>(bench: &[Pick], mine: i64, offered: bool, name: impl Fn(i64) -> 
         (format!("Pick {n}"), close.map(|p| format!("{} is about as good.", name(p.champ))).unwrap_or_default())
     } else if let Some(y) = yours.filter(|y| y.champ != top.champ) {
         // Only call for a swap when the gap is real: 20 places in the Mayhem list, or 1.5 points over at least 60 games.
-        let (far, few) = if top.place > 0 { (ahead(y).0 >= 20, false) } else { (ahead(y).1 >= 0.015, top.games.min(y.games) < 60) };
+        // Without a number of games on either side both are from the copied ARAM list, which rests on plenty.
+        let (far, few) = if top.place > 0 { (ahead(y).0 >= 20, false) } else { (ahead(y).1 >= 0.015, top.games.max(y.games) > 0 && top.games.min(y.games) < 60) };
         let rate = |p: &Pick| format!("{:.1}%", p.rate * 100.0);
         (match (far, few) { (true, false) => format!("{n} is worth the swap"), (true, true) => format!("{n} looks better than yours"), _ => format!("{n} is only slightly better than yours") },
             if far && few { "There are too few games to be sure.".into() } else if top.place > 0 { format!("It’s number {} in the tier list, and yours is number {}.", top.place, y.place) } else { format!("It wins {} of its games, and yours wins {}.", rate(top), rate(y)) })

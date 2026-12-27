@@ -17,6 +17,3 @@ vite.config.ts.timestamp-*
 /research_notes
 /.claude
 /.hallmark
-# No longer used
-/scripts/mobalytics.mjs
-/src-tauri/data/mobalytics.json

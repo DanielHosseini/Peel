@@ -1,5 +1,5 @@
 // Turns copied champion tier lists into src-tauri/data/champions.json.
-// OP.GG gives the order and the tiers of both modes. Mobalytics (ARAM) and arammayhem.com (Mayhem) give the win rates.
+// OP.GG gives the order and the tiers of both modes, and ARAM's win rates. Its Mayhem page has none, so those come from arammayhem.com.
 // The tiers are pictures on OP.GG, so the place of the last champion in tiers 1 to 4 is given by hand.
 import { readFileSync, writeFileSync } from "node:fs";
 const stop = (why) => { console.error(why + " Nothing was changed."); process.exit(1); };
@@ -8,23 +8,19 @@ if (!file) stop("Give the text file with the copied page.");
 const text = readFileSync(file, "utf8"), lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 const has = (t) => text.includes(t), share = (t) => +(parseFloat(t) / 100).toFixed(4);
 const [mode, order, patched] = has("ARAM: Mayhem champion tier list for patch") ? ["mayhem", true, /for patch (\d+\.\d+)/] : has("ARAM champion tier list for patch") ? ["aram", true, /for patch (\d+\.\d+)/]
-  : has("GOD TIER") ? ["mayhem", false, /Updated for Patch (\d+\.\d+)/] : has("LoL ARAM Tier List") ? ["aram", false, /^\s*(1\d\.\d+)\s*$/m] : stop("This is none of the four known pages.");
-// Riot's 26.24 is called 16.24 on OP.GG and Mobalytics.
+  : has("GOD TIER") ? ["mayhem", false, /Updated for Patch (\d+\.\d+)/] : stop("This is none of the three known pages.");
+// Riot's 26.24 is called 16.24 on OP.GG.
 const patch = text.match(patched)?.[1].replace(/^1\d/, (y) => +y + 10) ?? stop("No patch number found.");
 const rows = [];
 if (order) {
   // Number, name and, for ARAM only, a win rate.
   let i = lines.findIndex((l) => /^#\s+Champion$/.test(l)) + 1;
-  while (i && lines[i] === String(rows.length + 1)) { rows.push({ name: lines[i + 1] }); i += /%$/.test(lines[i + 2]) ? 3 : 2; }
+  while (i && lines[i] === String(rows.length + 1)) { const won = /^[\d.]+%$/.test(lines[i + 2]); rows.push({ name: lines[i + 1], rate: won ? share(lines[i + 2]) : undefined }); i += won ? 3 : 2; }
+  const bare = rows.filter((c) => !c.rate).map((c) => c.name);
+  if (mode === "aram" && bare.length) stop(`No win rate for ${bare.join(", ")}.`);
   const at = ends.map(Number);
   if (at.length !== 4 || at.some((n, i) => !(n > (at[i - 1] ?? 0) && n < rows.length))) stop("Give the place of the last champion in tiers 1, 2, 3 and 4 after the file.");
   rows.forEach((c, n) => { c.grade = "SABCD"[at.filter((e) => n >= e).length]; });
-} else if (mode === "aram") {
-  // Number, name twice, letter, the word for it, win rate, pick rate, games.
-  lines.forEach((l, i) => { if (l !== String(rows.length + 1) || !lines[i + 1] || lines[i + 1] !== lines[i + 2]) return;
-    const [won, picked, games] = lines.slice(i + 5, i + 8);
-    if (![won, picked].every((t) => /^[\d.]+%$/.test(t)) || !/^[\d\s]+$/.test(games)) stop(`Could not read ${lines[i + 1]}.`);
-    rows.push({ name: lines[i + 1], rate: share(won), picked: share(picked), games: +games.replace(/\s/g, "") }); });
 } else {
   // Name twice, letter, sometimes a move up or down, win rate. The augments further down are left alone.
   const end = lines.indexOf("Augment Tier List");
@@ -40,9 +36,9 @@ if (missing.length || unknown.length) stop(`Missing: ${missing.join(", ") || "no
 
 const out = new URL("../src-tauri/data/champions.json", import.meta.url), all = JSON.parse(readFileSync(out, "utf8")), old = all[mode], by = (l) => new Map(l.map((c) => [c.name, c]));
 if (order) {
-  // Win rates of an older patch go, so they can't be mistaken for new ones.
+  // Mayhem keeps the win rates it has, but not those of an older patch, so they can't be mistaken for new ones.
   const had = old.patch === patch ? by(old.champs) : new Map();
-  all[mode] = { patch, champs: rows.map((c) => { const { rate, picked, games } = had.get(c.name) ?? {}; return { ...c, rate, picked, games }; }) };
+  all[mode] = { patch, champs: rows.map((c) => ({ name: c.name, grade: c.grade, rate: c.rate ?? had.get(c.name)?.rate })) };
 } else {
   if (old.patch !== patch) stop(`These win rates are for patch ${patch}, the list is for ${old.patch}. Add OP.GG's page for ${patch} first.`);
   const now = by(rows);

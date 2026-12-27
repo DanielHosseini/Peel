@@ -844,7 +844,7 @@ async fn mayhem() {
     // There are no numbers for Leona here, so both go by the copied list instead of leaving Leona out.
     // League puts a random champion's card last, wherever it is in the list.
     c.now(|w| w.cards = vec![89, -3, 53]);
-    until(&e, &c, "both cards", |s, _| s.select.as_ref().is_some_and(|x| x.offered && x.shown == [89, 53, -3] && x.bench.len() == 2 && x.best.as_ref().is_some_and(|b| b.champ == x.bench[0].champ && b.text.starts_with("Pick ")) && x.bench[0].rate >= x.bench[1].rate && x.bench.iter().all(|p| p.rate != 0.52 && p.games > 1000))).await;
+    until(&e, &c, "both cards", |s, _| s.select.as_ref().is_some_and(|x| x.offered && x.shown == [89, 53, -3] && x.bench.len() == 2 && x.best.as_ref().is_some_and(|b| b.champ == x.bench[0].champ && b.text.starts_with("Pick ")) && x.bench[0].rate >= x.bench[1].rate && x.bench.iter().all(|p| p.rate != 0.52 && p.games == 0))).await;
     // Picked, while League still lists the cards: the other one is on the bench now.
     c.now(|w| { w.champ = 89; w.bench = vec![53]; });
     until(&e, &c, "the bench", |s, _| s.select.as_ref().is_some_and(|x| !x.offered && x.shown == [53] && x.champ == 89 && x.bench.len() == 2 && x.best.is_some())).await;
