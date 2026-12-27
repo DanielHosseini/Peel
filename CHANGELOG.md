@@ -2,6 +2,15 @@
 
 The text below a version is also the text of its release.
 
+## 0.2.0
+
+- **After a game:** There are 15 new tips under “What went well” and “What to work on”. Peel now notices when you came back from far behind, for example, or died with a lot of gold to spend. How many of your team’s kills it expects you to be part of now depends on your lane.
+- **Home:** You see whether you’re often the first to die in a fight, and on Summoner’s Rift how your minions compare with what’s usual in your lane.
+- **Champion select:** On Summoner’s Rift, the suggested picks take into account whether your team needs magic or physical damage. When there’s no tip against your opponent, Peel reminds you what to work on, going by your last games.
+- **Loading screen:** “High damage” and “Great vision” now depend on the lane someone plays, so mid laners don’t get “High damage” as easily.
+- **Matchups:** You can now see when the tip against a champion is still loading.
+- **ARAM tier list:** The win rates now come from the same stats as the tiers.
+
 ## 0.1.1
 
 - **ARAM Mayhem:** Items in the shop no longer get an augment letter. Some items have the same name as an augment, such as The Brutalizer, so Peel could take them for a card.
