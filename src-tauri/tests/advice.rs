@@ -884,6 +884,14 @@ fn the_game_is_summed_up() {
     assert_eq!((early.remake, early.form, early.good.len(), early.work.len()), (true, None, 0, 0), "a remake is not judged");
     let naafiri = report::read(&game, &json!(null), &json!({}), "p3", &Default::default()).unwrap();
     assert_eq!((naafiri.work[0].head.as_str(), naafiri.form), ("11 deaths, your teammates averaged 6", None));
+    // The names go with the same rows, and are never in what is saved.
+    let mut named = game.clone();
+    for i in 0..10 { named["participantIdentities"][i]["player"]["gameName"] = match i { 7 => "".into(), i => format!("Name of {}", rows[i].0).into() }; }
+    named["participantIdentities"][7]["player"]["summonerName"] = "Name of 74".into();
+    named["participantIdentities"][8]["player"] = json!({ "puuid": "" });
+    let (r, names) = (report::read(&named, &json!(null), &history, "p4", &Default::default()).unwrap(), report::names(&named, "p4").unwrap());
+    assert_eq!(names, r.players.iter().map(|p| if p.champ == 154 { String::new() } else { format!("Name of {}", p.champ) }).collect::<Vec<_>>());
+    assert!(r.id == 1 && !serde_json::to_string(&r).unwrap().contains("Name of") && report::names(&named, "someone else").is_none());
     assert!(report::read(&game, &json!(null), &history, "someone else", &Default::default()).is_none() && report::read(&json!({}), &json!(null), &history, "p4", &Default::default()).is_none());
 }
 

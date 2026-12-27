@@ -480,7 +480,8 @@ impl<R: Runtime> Engine<R> {
     /// One of your games in full, as after a game. Mostly from the database, and only otherwise from League.
     pub async fn game(&self, id: i64) -> Result<Value, String> {
         let last = self.book.read().unwrap().last.clone();
-        let kept = store().report(&last, id);
+        // Games saved before 27 December 2026 don't have their number in them.
+        let kept = store().report(&last, id).map(|(mut r, whole)| { r["id"] = id.into(); (r, whole) });
         if let Some((r, true)) = kept { return Ok(r); }
         let c = self.client.read().unwrap().clone();
         let Some(c) = c else { return kept.map(|k| k.0).ok_or("This game isn’t saved yet. Open League once and Peel will keep it.".into()) };
@@ -490,6 +491,15 @@ impl<R: Runtime> Engine<R> {
             serde_json::to_value(self.keep(&me, id, &g, &line, &tiers)?).ok()
         });
         new.or(kept.map(|k| k.0)).ok_or("League couldn’t find that game. Try again in a moment.".into())
+    }
+    /// What everyone in one of your games is called, in the order of its `players`. Asked from League each time, because Peel never saves
+    /// other players' names. So there are none while League is closed, or when it has forgotten the game.
+    pub async fn names(&self, id: i64) -> Vec<String> {
+        let c = self.client.read().unwrap().clone();
+        let Some(c) = c else { return vec![] };
+        let game = format!("/lol-match-history/v1/games/{id}");
+        let (game, me) = tokio::join!(c.get_slow(&game), my_id(&c));
+        game.zip(me).and_then(|(g, me)| report::names(&g, &me)).unwrap_or_default()
     }
     /// The champion tier list. Asking also fetches it again when it is half a day old.
     pub fn tiers(self: &Arc<Self>, mode: &str) -> Board {

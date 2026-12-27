@@ -15,6 +15,11 @@
   let at = $state(-1);
   const span = $derived<[number, number] | null>(at < 0 || !r.story ? null : [at ? r.story.gold[at - 1][0] : -1, at === r.story.gold.length - 1 ? Infinity : r.story.gold[at][0]]);
   const judged = $derived(!r.remake && me.damage > 0);
+  // League says everyone's name each time, because Peel never saves them. So there are none while League is closed.
+  let called = $state.raw<{ id: number; names: string[] }>({ id: 0, names: [] });
+  const id = $derived(r.id), online = $derived(peel.state.phase !== "offline");
+  $effect(() => { const game = id; if (online) call<string[]>("get_names", { id: game }).then((names) => { if (game === id && names?.length) called = { id: game, names }; }, () => {}); });
+  const players = $derived(r.players.map((p, i) => ({ ...p, name: called.id === id ? (called.names[i] ?? "") : "" })));
   const mine = $derived(r.augments.map((a) => peel.augment(a)).filter((a) => !!a));
 </script>
 
@@ -49,9 +54,9 @@
       <table class:them={!ours}>
         <thead><tr><th>{ours ? "Your team" : "Enemies"}</th><th>Score</th><th>Damage</th><th>Taken</th><th>Gold</th></tr></thead>
         <tbody>
-          {#each r.players.filter((p) => p.ours === ours) as p, i (i)}
+          {#each players.filter((p) => p.ours === ours) as p, i (i)}
             <tr class:me={p.me}>
-              <th scope="row"><button type="button" onclick={() => show(p.champ, !r.story || r.story.map === "rift" ? "" : r.augments.length ? "mayhem" : "aram")}><img src={peel.face(p.champ)} alt="" width="28" height="28" />{peel.name(p.champ)}</button></th>
+              <th scope="row"><button type="button" onclick={() => show(p.champ, !r.story || r.story.map === "rift" ? "" : r.augments.length ? "mayhem" : "aram")}><img src={peel.face(p.champ)} alt="" width="28" height="28" /><span class="who">{#if p.name}<span title={p.name}>{p.name}</span>{/if}<span class:soft={p.name}>{peel.name(p.champ)}</span></span></button></th>
               <td class="num">{p.kda.join(" / ")}</td>
               <td class="num bar"><i style:transform="scaleX({p.damage / top})"></i><span>{gold(p.damage)}</span></td>
               <td class="num">{gold(p.taken)}</td><td class="num">{gold(p.gold)}</td>
@@ -83,13 +88,18 @@
   table { width: 100%; border-collapse: collapse; font-size: var(--small); }
   th, td { padding: 4px var(--s2); text-align: right; font-weight: 450; white-space: nowrap; }
   thead th { color: var(--soft); }
-  th:first-child { text-align: left; }
+  th:first-child { width: 40%; text-align: left; }
   tbody th button { display: flex; align-items: center; gap: var(--s2); width: 100%; font-weight: inherit; }
   tbody th button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  /* Two lines high from the start, so nothing moves when the names come. */
+  tbody th button { height: 38px; }
   tbody img { border-radius: 6px; }
+  .who { display: grid; min-width: 0; line-height: 1.3; }
+  .who span { overflow: hidden; text-overflow: ellipsis; }
+  .who .soft { font-weight: 450; }
   .me { background: var(--raised); }
   .me th, .me td { font-weight: 650; }
-  .bar { position: relative; width: 30%; }
+  .bar { position: relative; width: 24%; }
   .bar i { position: absolute; inset: 7px 0; transform-origin: right; border-radius: 4px; background: var(--us); opacity: 0.35; }
   .them .bar i { background: var(--them); }
   .bar span { position: relative; }

@@ -33,6 +33,8 @@ pub struct Seen { /** damage, damage taken, crowd control, healing, gold, deaths
 pub const MADE: i64 = 3;
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Report {
+    /// League's number of the game, to ask it for the names. They aren't in here, because this is saved.
+    pub id: i64,
     pub won: bool, /** ended too early to count, so nothing is judged */ pub remake: bool, pub minutes: i64, /** most damage first, your team before theirs */ pub players: Vec<Line>,
     /// Part of your team's damage and kills, 0 to 1.
     pub damage_share: f64, pub kill_share: f64,
@@ -141,13 +143,28 @@ pub fn tale(lead: &[(i64, i64)]) -> String {
     format!("{who} took the lead for good at minute {minute}. {had}").trim_end().into()
 }
 
+/// Which team someone is in. Arena has more than two.
+fn side(p: &Value) -> (Option<i64>, i64) { (p["teamId"].as_i64(), n(p, "playerSubteamId")) }
+/// Your number in the game, and everyone in the order they are shown: your team before theirs, most damage first.
+fn seats<'a>(game: &'a Value, puuid: &str) -> Option<(i64, Vec<&'a Value>)> {
+    let id = game["participantIdentities"].as_array()?.iter().find(|p| p["player"]["puuid"].as_str() == Some(puuid))?["participantId"].as_i64()?;
+    let mut all: Vec<&Value> = game["participants"].as_array()?.iter().collect();
+    let team = side(all.iter().find(|p| p["participantId"].as_i64() == Some(id))?);
+    all.sort_by_key(|p| (side(p) != team, -n(p, "totalDamageDealtToChampions")));
+    Some((id, all))
+}
+/// What everyone is called, in the order of a report's `players`, and empty for someone without a name. Never save these: other players' names stay with League.
+pub fn names(game: &Value, puuid: &str) -> Option<Vec<String>> {
+    let who = game["participantIdentities"].as_array()?;
+    let called = |p: &Value| { let w = &who.iter().find(|w| w["participantId"] == p["participantId"])?["player"]; ["gameName", "summonerName"].iter().find_map(|k| w[*k].as_str().filter(|n| !n.is_empty())) };
+    Some(seats(game, puuid)?.1.into_iter().map(|p| called(p).unwrap_or_default().to_string()).collect())
+}
+
 /// `game` holds everyone, `line` its timeline or null, `history` your own last games. `tiers` tells who shares your lane.
 pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &opgg::Tiers) -> Option<Report> {
-    let id = game["participantIdentities"].as_array()?.iter().find(|p| p["player"]["puuid"].as_str() == Some(puuid))?["participantId"].as_i64()?;
+    let (id, seats) = seats(game, puuid)?;
     let all = game["participants"].as_array()?;
     let mine = all.iter().find(|p| p["participantId"].as_i64() == Some(id))?;
-    // Arena has more than two teams.
-    let side = |p: &Value| (p["teamId"].as_i64(), n(p, "playerSubteamId"));
     let team = side(mine);
     team.0?;
     let secs = game["gameDuration"].as_i64()?.max(1);
@@ -156,7 +173,7 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
         kda: [n(p, "kills"), n(p, "deaths"), n(p, "assists")], damage: n(p, "totalDamageDealtToChampions"), taken: n(p, "totalDamageTaken"), gold: n(p, "goldEarned"),
         heal: n(p, "totalHeal"), cc: n(p, "timeCCingOthers"), cs: n(p, "totalMinionsKilled") + n(p, "neutralMinionsKilled"), vision: n(p, "visionScore"), turrets: n(p, "damageDealtToTurrets"),
     };
-    let mut players: Vec<Line> = all.iter().map(row).collect();
+    let players: Vec<Line> = seats.into_iter().map(row).collect();
     let mode = crate::engine::mode_of(game["queueId"].as_i64().unwrap_or(0), game["gameMode"].as_str().unwrap_or("")).0;
     // Your lane opponent, only on the Rift with two full teams.
     let foe = (mode == "rift" && !tiers.is_empty()).then(|| {
@@ -170,7 +187,6 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
     let story = (mode != "arena" && !remake).then(|| tell(game, line, &teams, id, foe.map(|f| f.0))).flatten();
     let rival = foe.and_then(|f| all.iter().find(|p| p["participantId"].as_i64() == Some(f.0))).map(row);
 
-    players.sort_by(|a, b| b.ours.cmp(&a.ours).then(b.damage.cmp(&a.damage)));
     let me = players.iter().find(|p| p.me)?.clone();
     let ours: Vec<&Line> = players.iter().filter(|p| p.ours).collect();
     let part = |mine: i64, all: i64| if all > 0 { mine as f64 / all as f64 } else { 0.0 };
@@ -284,7 +300,7 @@ pub fn read(game: &Value, line: &Value, history: &Value, puuid: &str, tiers: &op
     // Without any damage you weren't really there.
     if remake || me.damage == 0 { good.clear(); work.clear(); }
     work.truncate(3);
-    Some(Report { won: mine["stats"]["win"].as_bool()?, remake, minutes: (secs + 30) / 60, damage_share, kill_share, form, work, good: good.into_iter().take(3).map(|g| g.1).collect(),
+    Some(Report { id: game["gameId"].as_i64().unwrap_or(0), won: mine["stats"]["win"].as_bool()?, remake, minutes: (secs + 30) / 60, damage_share, kill_share, form, work, good: good.into_iter().take(3).map(|g| g.1).collect(),
         augments: (1..=6).map(|i| n(mine, &format!("playerAugment{i}"))).filter(|a| *a > 0).collect(), players, seen, story })
 }
 
