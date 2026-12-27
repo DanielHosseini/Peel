@@ -480,8 +480,7 @@ impl<R: Runtime> Engine<R> {
     /// One of your games in full, as after a game. Mostly from the database, and only otherwise from League.
     pub async fn game(&self, id: i64) -> Result<Value, String> {
         let last = self.book.read().unwrap().last.clone();
-        // Games saved before 0.2.0 don't have their number in them.
-        let kept = store().report(&last, id).map(|(mut r, whole)| { r["id"] = id.into(); (r, whole) });
+        let kept = store().report(&last, id);
         if let Some((r, true)) = kept { return Ok(r); }
         let c = self.client.read().unwrap().clone();
         let Some(c) = c else { return kept.map(|k| k.0).ok_or("This game isn’t saved yet. Open League once and Peel will keep it.".into()) };
@@ -491,19 +490,6 @@ impl<R: Runtime> Engine<R> {
             serde_json::to_value(self.keep(&me, id, &g, &line, &tiers)?).ok()
         });
         new.or(kept.map(|k| k.0)).ok_or("League couldn’t find that game. Try again in a moment.".into())
-    }
-    /// Everyone's champion and name in one of your games, in the order of its `players`. League is asked each time, because Peel never saves
-    /// other players' names. So there are none while League is closed, or when it has forgotten the game.
-    pub async fn names(&self, id: i64) -> Vec<(i64, String)> {
-        let c = self.client.read().unwrap().clone();
-        let Some(c) = c else { return vec![] };
-        // The page asks only once, and League may have just started.
-        let Some(me) = signed_in(&c).await else { return vec![] };
-        for _ in 0..5 {
-            if let Some(g) = c.get_slow(&format!("/lol-match-history/v1/games/{id}")).await { return report::names(&g, &me).unwrap_or_default(); }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-        vec![]
     }
     /// The champion tier list. Asking also fetches it again when it is half a day old.
     pub fn tiers(self: &Arc<Self>, mode: &str) -> Board {

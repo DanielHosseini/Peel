@@ -884,14 +884,14 @@ fn the_game_is_summed_up() {
     assert_eq!((early.remake, early.form, early.good.len(), early.work.len()), (true, None, 0, 0), "a remake is not judged");
     let naafiri = report::read(&game, &json!(null), &json!({}), "p3", &Default::default()).unwrap();
     assert_eq!((naafiri.work[0].head.as_str(), naafiri.form), ("11 deaths, your teammates averaged 6", None));
-    // The names go with the same rows, and are never in what is saved. Champion 74 is a bot, which League names in another place, and nothing is known about 154.
+    // Each name with its own champion, whoever's game it is. Champion 74 is a bot, which League names in another place, and nothing is known about 154.
     let mut named = game.clone();
-    for i in 0..10 { named["participantIdentities"][i]["player"]["gameName"] = match i { 7 => "".into(), i => format!("Name of {}", rows[i].0).into() }; }
-    named["participantIdentities"][7]["player"]["summonerName"] = "Name of 74".into();
-    named["participantIdentities"][8]["player"] = json!({ "puuid": "" });
-    let (r, names) = (report::read(&named, &json!(null), &history, "p4", &Default::default()).unwrap(), report::names(&named, "p4").unwrap());
-    assert_eq!(names, r.players.iter().map(|p| (p.champ, if [74, 154].contains(&p.champ) { String::new() } else { format!("Name of {}", p.champ) })).collect::<Vec<_>>());
-    assert!(r.id == 1 && !serde_json::to_string(&r).unwrap().contains("Name of") && report::names(&named, "someone else").is_none());
+    named["participantIdentities"].as_array_mut().unwrap().reverse();
+    for (i, w) in named["participantIdentities"].as_array_mut().unwrap().iter_mut().rev().enumerate() { w["player"][if i == 7 { "summonerName" } else { "gameName" }] = if i == 8 { json!(null) } else { format!("Name of {}", rows[i].0).into() }; }
+    for me in ["p4", "p9"] {
+        let r = report::read(&named, &json!(null), &history, me, &Default::default()).unwrap();
+        for p in &r.players { assert_eq!(p.name, if [74, 154].contains(&p.champ) { String::new() } else { format!("Name of {}", p.champ) }); }
+    }
     assert!(report::read(&game, &json!(null), &history, "someone else", &Default::default()).is_none() && report::read(&json!({}), &json!(null), &history, "p4", &Default::default()).is_none());
 }
 

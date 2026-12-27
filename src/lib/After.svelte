@@ -15,12 +15,6 @@
   let at = $state(-1);
   const span = $derived<[number, number] | null>(at < 0 || !r.story ? null : [at ? r.story.gold[at - 1][0] : -1, at === r.story.gold.length - 1 ? Infinity : r.story.gold[at][0]]);
   const judged = $derived(!r.remake && me.damage > 0);
-  // The names come from League, as Peel never saves them. `id` and `online` stand apart, because the state is a new object with every event, and each one would ask League again.
-  let called = $state.raw<{ id: number; names: [champ: number, name: string][] }>({ id: 0, names: [] });
-  const id = $derived(r.id), online = $derived(peel.state.phase !== "offline");
-  // Another account that was in the same game gets another order, and no name is better than a wrong one.
-  $effect(() => { const game = id; if (online) call<typeof called.names>("get_names", { id: game }).then((names) => { if (game === id && r.players.every((p, i) => p.champ === names[i]?.[0])) called = { id: game, names }; }); });
-  const players = $derived(r.players.map((p, i) => ({ ...p, name: called.id === id ? called.names[i][1] : "" })));
   const mine = $derived(r.augments.map((a) => peel.augment(a)).filter((a) => !!a));
 </script>
 
@@ -55,7 +49,7 @@
       <table class:them={!ours}>
         <thead><tr><th>{ours ? "Your team" : "Enemies"}</th><th>Score</th><th>Damage</th><th>Taken</th><th>Gold</th></tr></thead>
         <tbody>
-          {#each players.filter((p) => p.ours === ours) as p, i (i)}
+          {#each r.players.filter((p) => p.ours === ours) as p, i (i)}
             <tr class:me={p.me}>
               <th scope="row"><button type="button" onclick={() => show(p.champ, !r.story || r.story.map === "rift" ? "" : r.augments.length ? "mayhem" : "aram")}><img src={peel.face(p.champ)} alt="" width="28" height="28" /><span class="who">{#if p.name}<span title={p.name}>{p.name}</span>{/if}<span class:soft={p.name}>{peel.name(p.champ)}</span></span></button></th>
               <td class="num">{p.kda.join(" / ")}</td>
@@ -90,7 +84,6 @@
   th, td { padding: 4px var(--s2); text-align: right; font-weight: 450; white-space: nowrap; }
   thead th { color: var(--soft); }
   th:first-child { width: 40%; text-align: left; }
-  /* High enough for two lines from the start, so the rows stay where they are when the names come. */
   tbody th button { display: flex; align-items: center; gap: var(--s2); width: 100%; height: 38px; font-weight: inherit; }
   tbody th button:hover { text-decoration: underline; text-underline-offset: 3px; }
   tbody img { border-radius: 6px; }

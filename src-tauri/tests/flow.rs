@@ -932,7 +932,7 @@ async fn after() {
     let c = Client::open().await;
     let (_app, e) = engine(&c).await;
     let stats = |i: i64| json!({ "win": i < 5, "kills": 2, "deaths": 3, "assists": 4, "totalDamageDealtToChampions": 1000 + i });
-    let game = json!({ "gameId": 70, "gameCreation": now_ms(), "gameMode": "KIWI", "queueId": 2400, "mapId": 12, "gameDuration": 900, "participantIdentities": (0..10).map(|i| json!({ "participantId": i + 1, "player": { "puuid": format!("p{i}"), "gameName": format!("Player {i}") } })).collect::<Vec<_>>(),
+    let game = json!({ "gameId": 70, "gameCreation": now_ms(), "gameMode": "KIWI", "queueId": 2400, "mapId": 12, "gameDuration": 900, "participantIdentities": (0..10).map(|i| json!({ "participantId": i + 1, "player": { "puuid": format!("p{i}"), "gameName": format!("Name {i}") } })).collect::<Vec<_>>(),
         "participants": (0..10).map(|i| json!({ "participantId": i + 1, "teamId": if i < 5 { 100 } else { 200 }, "championId": if i == 4 { 53 } else { 200 + i }, "stats": stats(i) })).collect::<Vec<_>>() });
     let mut own = game.clone();
     own["participants"] = json!([game["participants"][4]]);
@@ -950,24 +950,18 @@ async fn after() {
     until(&e, &c, "the graphs", |s, _| report(s).and_then(|r| r.story).is_some_and(|s| s.gold.len() == 16 && s.kills.len() == 16)).await;
     until(&e, &c, "how you played", |_, _| game().unwrap().seen.is_some()).await;
     nap(200).await;
-    // Everyone's name comes from League, in the order of the players, also for a game that is saved.
-    let named = |order: [i64; 10]| order.map(|i| (if i == 4 { 53 } else { 200 + i }, format!("Player {i}")));
-    assert_eq!(e.names(70).await, named([4, 3, 2, 1, 0, 9, 8, 7, 6, 5]));
-    // Someone else who played in it sees their own team first. The champions tell the page that this isn't the order of your game.
-    c.now(|w| w.me = "p7");
-    assert_eq!(e.names(70).await, named([9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
-    // League answers before anyone is signed in, and the page asks only once.
-    c.now(|w| w.me = "");
-    let (names, _) = tokio::join!(e.names(70), async { nap(500).await; c.now(|w| w.me = "p4"); });
-    assert_eq!(names, named([4, 3, 2, 1, 0, 9, 8, 7, 6, 5]));
-    // A game that an older Peel saved doesn't know its number.
-    store().put_report("p4", 70, &peel_lib::report::Report { id: 0, ..report(&e.state.lock().unwrap()).unwrap() }, true);
-    assert_eq!(e.game(70).await.unwrap()["id"], 70);
-    // League is closed: the whole game still opens, with its graphs, and without anyone's name. Another one says what to do.
+    let called = |r: &Value| r["players"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let all = [4, 3, 2, 1, 0, 9, 8, 7, 6, 5].map(|i| format!("Name {i}"));
+    // An older Peel saved this game without names. They come when it is read again.
+    let mut old = report(&e.state.lock().unwrap()).unwrap();
+    for p in &mut old.players { p.name.clear(); }
+    assert!(store().put_report("p4", 70, &old, false) && called(&store().report("p4", 70).unwrap().0).concat().is_empty());
+    assert_eq!(called(&e.game(70).await.unwrap()), all);
+    // League is closed: the whole game still opens, with its graphs and everyone's name. Another one says what to do.
     let there = e.client.write().unwrap().take();
     let kept = e.game(70).await.unwrap();
-    assert!(kept["story"]["kills"].as_array().unwrap().len() == 16 && kept["players"].as_array().unwrap().len() == 10 && !kept.to_string().contains("p4") && !kept.to_string().contains("Player"));
-    assert!(e.names(70).await.is_empty());
+    assert_eq!(called(&kept), all);
+    assert!(kept["story"]["kills"].as_array().unwrap().len() == 16 && kept["players"].as_array().unwrap().len() == 10 && !kept.to_string().contains("p4"));
     assert!(e.game(12345).await.unwrap_err().contains("Open League once"));
     *e.client.write().unwrap() = there;
     assert!(store().unread("p4", 100).is_empty() && store().book(10).me().unwrap().games[0].seen.is_some(), "kept for how you play");

@@ -16,8 +16,8 @@ export type Select = {
 export type SpellNote = { spells: number[]; moved: boolean };
 export type About = { champ: number; grade?: string; rate: number; games: number; rank: number; of: number; styles: { name: string; games: number; wins: number }[]; mine: number[] | null; points: number; fit: string[] };
 export type Report = {
-  /** League's number of the game. The players' names come with `get_names`, as they are never saved */ id: number; won: boolean; remake: boolean; minutes: number; damage_share: number; kill_share: number; form: number | null; good: Note[]; work: Note[]; augments: number[]; seen: Seen; /** missing when League has no timeline of the game */ story: Story | null;
-  players: { champ: number; ours: boolean; me: boolean; kda: number[]; damage: number; taken: number; gold: number; heal: number; cc: number; cs: number; vision: number; /** damage to turrets, missing in games read before 27 December 2026 */ turrets?: number }[];
+  won: boolean; remake: boolean; minutes: number; damage_share: number; kill_share: number; form: number | null; good: Note[]; work: Note[]; augments: number[]; seen: Seen; /** missing when League has no timeline of the game */ story: Story | null;
+  players: { champ: number; ours: boolean; me: boolean; kda: number[]; damage: number; taken: number; gold: number; heal: number; cc: number; cs: number; vision: number; /** damage to turrets, missing in games read before 27 December 2026 */ turrets?: number; /** empty for a bot, and missing in games that League forgot before Peel saved names */ name?: string }[];
 };
 /** Something you did well or can work on. A champion is in there as {id}: show it with `say`. */
 export type Note = { head: string; why: string };
