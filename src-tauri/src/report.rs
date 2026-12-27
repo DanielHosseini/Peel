@@ -146,6 +146,7 @@ pub fn tale(lead: &[(i64, i64)]) -> String {
 /// Which team someone is in. Arena has more than two.
 fn side(p: &Value) -> (Option<i64>, i64) { (p["teamId"].as_i64(), n(p, "playerSubteamId")) }
 /// Your number in the game, and everyone in the order they are shown: your team before theirs, most damage first.
+/// Raise `MADE` when this order changes: games saved before keep the old one, and would lose their names.
 fn seats<'a>(game: &'a Value, puuid: &str) -> Option<(i64, Vec<&'a Value>)> {
     let id = game["participantIdentities"].as_array()?.iter().find(|p| p["player"]["puuid"].as_str() == Some(puuid))?["participantId"].as_i64()?;
     let mut all: Vec<&Value> = game["participants"].as_array()?.iter().collect();
@@ -153,11 +154,11 @@ fn seats<'a>(game: &'a Value, puuid: &str) -> Option<(i64, Vec<&'a Value>)> {
     all.sort_by_key(|p| (side(p) != team, -n(p, "totalDamageDealtToChampions")));
     Some((id, all))
 }
-/// What everyone is called, in the order of a report's `players`, and empty for someone without a name. Never save these: other players' names stay with League.
-pub fn names(game: &Value, puuid: &str) -> Option<Vec<String>> {
+/// Everyone's champion and name, in the order of a report's `players`. Bots have no name. Never save these: other players' names stay with League.
+pub fn names(game: &Value, puuid: &str) -> Option<Vec<(i64, String)>> {
     let who = game["participantIdentities"].as_array()?;
-    let called = |p: &Value| { let w = &who.iter().find(|w| w["participantId"] == p["participantId"])?["player"]; ["gameName", "summonerName"].iter().find_map(|k| w[*k].as_str().filter(|n| !n.is_empty())) };
-    Some(seats(game, puuid)?.1.into_iter().map(|p| called(p).unwrap_or_default().to_string()).collect())
+    let called = |p: &Value| who.iter().find(|w| w["participantId"] == p["participantId"])?["player"]["gameName"].as_str();
+    Some(seats(game, puuid)?.1.into_iter().map(|p| (p["championId"].as_i64().unwrap_or(0), called(p).unwrap_or_default().to_string())).collect())
 }
 
 /// `game` holds everyone, `line` its timeline or null, `history` your own last games. `tiers` tells who shares your lane.

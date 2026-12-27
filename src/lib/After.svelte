@@ -15,11 +15,12 @@
   let at = $state(-1);
   const span = $derived<[number, number] | null>(at < 0 || !r.story ? null : [at ? r.story.gold[at - 1][0] : -1, at === r.story.gold.length - 1 ? Infinity : r.story.gold[at][0]]);
   const judged = $derived(!r.remake && me.damage > 0);
-  // League says everyone's name each time, because Peel never saves them. So there are none while League is closed.
-  let called = $state.raw<{ id: number; names: string[] }>({ id: 0, names: [] });
+  // The names come from League, as Peel never saves them. `id` and `online` stand apart, because the state is a new object with every event, and each one would ask League again.
+  let called = $state.raw<{ id: number; names: [champ: number, name: string][] }>({ id: 0, names: [] });
   const id = $derived(r.id), online = $derived(peel.state.phase !== "offline");
-  $effect(() => { const game = id; if (online) call<string[]>("get_names", { id: game }).then((names) => { if (game === id && names?.length) called = { id: game, names }; }, () => {}); });
-  const players = $derived(r.players.map((p, i) => ({ ...p, name: called.id === id ? (called.names[i] ?? "") : "" })));
+  // Another account that was in the same game gets another order, and no name is better than a wrong one.
+  $effect(() => { const game = id; if (online) call<typeof called.names>("get_names", { id: game }).then((names) => { if (game === id && r.players.every((p, i) => p.champ === names[i]?.[0])) called = { id: game, names }; }); });
+  const players = $derived(r.players.map((p, i) => ({ ...p, name: called.id === id ? called.names[i][1] : "" })));
   const mine = $derived(r.augments.map((a) => peel.augment(a)).filter((a) => !!a));
 </script>
 
@@ -89,10 +90,9 @@
   th, td { padding: 4px var(--s2); text-align: right; font-weight: 450; white-space: nowrap; }
   thead th { color: var(--soft); }
   th:first-child { width: 40%; text-align: left; }
-  tbody th button { display: flex; align-items: center; gap: var(--s2); width: 100%; font-weight: inherit; }
+  /* High enough for two lines from the start, so the rows stay where they are when the names come. */
+  tbody th button { display: flex; align-items: center; gap: var(--s2); width: 100%; height: 38px; font-weight: inherit; }
   tbody th button:hover { text-decoration: underline; text-underline-offset: 3px; }
-  /* Two lines high from the start, so nothing moves when the names come. */
-  tbody th button { height: 38px; }
   tbody img { border-radius: 6px; }
   .who { display: grid; min-width: 0; line-height: 1.3; }
   .who span { overflow: hidden; text-overflow: ellipsis; }

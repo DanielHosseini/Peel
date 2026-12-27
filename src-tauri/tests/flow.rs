@@ -951,8 +951,18 @@ async fn after() {
     until(&e, &c, "how you played", |_, _| game().unwrap().seen.is_some()).await;
     nap(200).await;
     // Everyone's name comes from League, in the order of the players, also for a game that is saved.
+    let named = |order: [i64; 10]| order.map(|i| (if i == 4 { 53 } else { 200 + i }, format!("Player {i}")));
+    assert_eq!(e.names(70).await, named([4, 3, 2, 1, 0, 9, 8, 7, 6, 5]));
+    // Someone else who played in it sees their own team first. The champions tell the page that this isn't the order of your game.
+    c.now(|w| w.me = "p7");
+    assert_eq!(e.names(70).await, named([9, 8, 7, 6, 5, 4, 3, 2, 1, 0]));
+    // League answers before anyone is signed in, and the page asks only once.
+    c.now(|w| w.me = "");
+    let (names, _) = tokio::join!(e.names(70), async { nap(500).await; c.now(|w| w.me = "p4"); });
+    assert_eq!(names, named([4, 3, 2, 1, 0, 9, 8, 7, 6, 5]));
+    // A game that an older Peel saved doesn't know its number.
+    store().put_report("p4", 70, &peel_lib::report::Report { id: 0, ..report(&e.state.lock().unwrap()).unwrap() }, true);
     assert_eq!(e.game(70).await.unwrap()["id"], 70);
-    assert_eq!(e.names(70).await, [4, 3, 2, 1, 0, 9, 8, 7, 6, 5].map(|i| format!("Player {i}")));
     // League is closed: the whole game still opens, with its graphs, and without anyone's name. Another one says what to do.
     let there = e.client.write().unwrap().take();
     let kept = e.game(70).await.unwrap();

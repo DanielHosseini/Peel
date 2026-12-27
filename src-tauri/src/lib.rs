@@ -58,7 +58,7 @@ fn get_mine() -> Option<Value> { let e = ENGINE.get()?; let b = e.book.read().un
 #[tauri::command]
 async fn get_game(id: i64) -> Result<Value, String> { engine()?.game(id).await }
 #[tauri::command]
-async fn get_names(id: i64) -> Vec<String> { match ENGINE.get() { Some(e) => e.names(id).await, None => vec![] } }
+async fn get_names(id: i64) -> Vec<(i64, String)> { match ENGINE.get() { Some(e) => e.names(id).await, None => vec![] } }
 #[tauri::command(async)]
 fn get_tiers(mode: String) -> advise::Board { ENGINE.get().map(|e| e.tiers(&mode)).unwrap_or_default() }
 /// Everything about one champion. More comes in after the first time, and `sheet` says when to ask again.
