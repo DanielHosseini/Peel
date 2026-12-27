@@ -128,8 +128,8 @@ pub struct Engine<R: Runtime = Wry> {
     look: tokio::sync::Notify,
     pub state: Mutex<State>, screen: Mutex<Screen>, pub settings: RwLock<Settings>, pub client: RwLock<Option<Lcu>>,
     queue: Mutex<i64>, /** League's own name for the mode, None until it said so */ kind: Mutex<Option<String>>, /** the spells it offers there, None when it doesn't say */ offered: Mutex<Option<HashSet<i64>>>, /** whose last games these are, and the games as the client lists them */ history: RwLock<(String, Value)>, game_id: Mutex<i64>, /** the last game seen being played, before this champion select */ last_game: AtomicI64, /** the number of this champion select, 0 when the client gave none */ drafting: AtomicI64, /** ARAM: the champions on your cards, also after you picked one */ cards: RwLock<Vec<i64>>, pause: Mutex<lcu::Pause>, /** goes up with every look at it, as only the last one has to be followed by another */ pause_run: AtomicU64, pickable: RwLock<HashSet<i64>>, draft: Mutex<Option<lcu::Draft>>,
-    /// The page you picked for a champion, here or in League, the pages now in League, and Riot's own suggestions.
-    chosen: Mutex<HashMap<i64, RuneChoice>>, put: Mutex<Option<Put>>, suggested: Mutex<HashMap<(i64, String, i64), Vec<RunePage>>>,
+    /// The page you picked for a champion, here or in League, the pages now in League, Riot's own suggestions, and the page in use when champion select began.
+    chosen: Mutex<HashMap<i64, RuneChoice>>, put: Mutex<Option<Put>>, suggested: Mutex<HashMap<(i64, String, i64), Vec<RunePage>>>, start: Mutex<Value>,
     /// You took over the runes yourself in League, for this champion select.
     yours: Mutex<bool>, saving: tokio::sync::Mutex<()>,
     spells: tokio::sync::Mutex<advise::SpellHand>,
@@ -187,7 +187,7 @@ impl<R: Runtime> Engine<R> {
         Arc::new(Self {
             app, now: RwLock::new(Arc::new(s)), look: Default::default(), stats, state: Mutex::new(state), screen: Default::default(), settings: RwLock::new(Settings::load()), client: RwLock::new(None), queue: Mutex::new(0), began: Default::default(), pressed: Default::default(), kind: Default::default(), offered: Default::default(),
             history: Default::default(), game_id: Default::default(), last_game: Default::default(), drafting: Default::default(), cards: Default::default(), pause: Default::default(), pause_run: Default::default(), pickable: Default::default(), draft: Default::default(), chosen: Default::default(), put: Default::default(),
-            suggested: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
+            suggested: Default::default(), start: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
         })
     }
     pub fn s(&self) -> Arc<Statics> { self.now.read().unwrap().clone() }
@@ -541,7 +541,8 @@ impl<R: Runtime> Engine<R> {
                         if uri == "/lol-gameflow/v1/gameflow-phase" { self.on_phase(c, &mut phase, Some(data)).await; }
                         // One can still arrive just before or after champion select, and would bring back the old draft.
                         else if uri == lcu::SESSION && v[2]["eventType"] != "Delete" && phase == "ChampSelect" { self.on_draft(c, &data).await; }
-                        else if uri == "/lol-perks/v1/currentpage" && phase == "ChampSelect" {
+                        else if uri == lcu::PAGE_IN_USE && phase == "ChampSelect" {
+                            self.early_runes(&data);
                             let e = self.clone();
                             // You may have picked a page in League itself. When Peel is still writing, that counts as the last change.
                             tauri::async_runtime::spawn(async move {
@@ -597,6 +598,7 @@ impl<R: Runtime> Engine<R> {
             if id == 0 && let Some(d) = c.get(lcu::SESSION).await { id = number(&d); if first.is_null() { first = d; } }
             if self.drafting.swap(id, SeqCst) != id || id == 0 {
                 *self.put.lock().unwrap() = None;
+                *self.start.lock().unwrap() = c.get(lcu::PAGE_IN_USE).await.unwrap_or_default();
                 *self.shop.lock().await = None;
                 // Peel may have been restarted in the middle of it, and League too. Then it says something else first, but what was kept still counts.
                 let own = store().get::<Value>(DRAFT, "").filter(|d| id != 0 && d["id"] == id).unwrap_or_default();
@@ -676,8 +678,8 @@ impl<R: Runtime> Engine<R> {
 
     async fn on_draft(self: &Arc<Self>, c: &Lcu, v: &Value) {
         let mut d = lcu::parse_draft(v);
-        // League didn't answer when champion select started.
-        if self.kind.lock().unwrap().is_none() { self.learn_mode(c).await; }
+        // League didn't answer when champion select started, or was slow with its spells. A mode like URF gets none without those.
+        if self.kind.lock().unwrap().is_none() || self.offered.lock().unwrap().is_none() && self.stats_mode().0 == "other" { self.learn_mode(c).await; }
         // It can come later than champion select itself.
         if let Some(id) = v["gameId"].as_i64() { self.drafting.store(id, SeqCst); }
         let (mode, aram, map) = self.stats_mode();
@@ -814,7 +816,7 @@ impl<R: Runtime> Engine<R> {
                 }
             }
             if let Some(mine) = self.chosen.lock().unwrap().get(&champ).filter(|_| mode != "mayhem") { sel.keep(mine.clone()); }
-            sel.rune_state = if sel.runes.is_empty() { "nothing".into() } else if *self.yours.lock().unwrap() { "yours".into() } else if self.settings.read().unwrap().auto_runes { "saving".into() } else { "off".into() };
+            sel.rune_state = if sel.runes.is_empty() { "nothing".into() } else if *self.yours.lock().unwrap() { "yours".into() } else if self.settings.read().unwrap().auto_runes && !d.skipped { "saving".into() } else { "off".into() };
         }
         if let (Some(b), Some(c)) = (st.build(&Want::build(aram, &role, mind)).filter(|_| !quiet), s.champs.get(&mind)) {
             sel.combos = advise::combos(&b.combos);
@@ -972,6 +974,13 @@ impl<R: Runtime> Engine<R> {
         });
     }
 
+    /// You changed your runes before you had a champion. That counts too, though nothing of ours is in use yet.
+    fn early_runes(&self, now: &Value) {
+        if self.put.lock().unwrap().is_some() || self.state.lock().unwrap().select.as_ref().is_none_or(|s| s.champ > 0) { return; }
+        let Some(yours) = lcu::by_hand(&self.start.lock().unwrap(), now) else { return };
+        *self.yours.lock().unwrap() = yours;
+        self.own("runes", yours);
+    }
     /// What you did in League's own rune menu since Peel set the pages. One of ours counts as if you had clicked it here, and any other page means that you took over.
     async fn heed(&self, c: &Lcu) {
         let sel = { let s = self.state.lock().unwrap(); s.select.clone().filter(|_| s.phase == "select") };
@@ -1010,7 +1019,9 @@ impl<R: Runtime> Engine<R> {
             let last = self.put.lock().unwrap().clone();
             if let Some(l) = last.as_ref().filter(|l| l.fits(&sel)) { return tell(l.said.clone()); }
             // A refusal is shown once. Trying again on every change in the draft would not make room for a page.
-            if !self.settings.read().unwrap().auto_runes || last.is_none() && !matches!(sel.rune_state.as_str(), "saving" | "saved" | "off") { return; }
+            // In Swiftplay you chose them before the queue.
+            let skipped = self.draft.lock().unwrap().as_ref().is_some_and(|d| d.skipped);
+            if skipped || !self.settings.read().unwrap().auto_runes || last.is_none() && !matches!(sel.rune_state.as_str(), "saving" | "saved" | "off") { return; }
         }
         let s = self.s();
         let pages: Vec<_> = sel.runes.iter().map(|r| (format!("{}{}", lcu::OURS, s.runes.get(&r.page.perks[0]).map_or("Runes", |x| &x.name)), r.page.clone())).collect();

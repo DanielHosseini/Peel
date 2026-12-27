@@ -17,7 +17,7 @@ const SILENT: &str = "The League client didn’t answer";
 /// Champion select, as League describes it.
 pub const SESSION: &str = "/lol-champ-select/v1/session";
 const PAGES: &str = "/lol-perks/v1/pages";
-const PAGE_IN_USE: &str = "/lol-perks/v1/currentpage";
+pub const PAGE_IN_USE: &str = "/lol-perks/v1/currentpage";
 /// Whether Peel made it, by its name or title.
 fn ours(name: &Value) -> bool { name.as_str().is_some_and(|n| n.starts_with(OURS) || n.starts_with(BEFORE)) }
 
@@ -224,6 +224,13 @@ impl Lcu {
     }
 }
 
+/// Whether the runes in use became your choice between these two looks, before Peel set any. None when nobody did anything. It doesn't count when League made
+/// the page from what it recommends for a champion, as it may do that by itself, and a page of ours that you switch to is like a click in the app.
+pub fn by_hand(was: &Value, now: &Value) -> Option<bool> {
+    let id = |v: &Value| v["id"].as_i64().filter(|i| *i > 0);
+    if now["recommendationChampionId"].as_i64().is_some_and(|c| c > 0) { return None; }
+    if id(was)? == id(now)? { (was["selectedPerkIds"] != now["selectedPerkIds"]).then_some(true) } else { Some(!ours(&now["name"])) }
+}
 /// Whether this is a page of ours with exactly these runes, and not one with our old name. League may keep them in another order.
 fn holds(v: &Value, page: &RunePage) -> bool {
     let sorted = |mut p: Vec<i64>| { p.sort_unstable(); p };

@@ -8,6 +8,7 @@ The text below a version is also the text of its release.
 - **Player names:** After a game, and in your older games, you see everyone’s name next to their champion. Peel saves the names with the game, so you also see them while League is closed. Your older games get theirs the next time you open League.
 - **Home:** You see whether you’re often the first to die in a fight, and on Summoner’s Rift how your minions compare with what’s usual in your lane.
 - **Champion select:** On Summoner’s Rift, the suggested picks take into account whether your team needs magic or physical damage. When there’s no tip against your opponent, Peel reminds you what to work on, going by your last games.
+- **Runes and summoner spells:** If you pick or change a rune page before you lock in, Peel now leaves it alone. It also leaves the runes you set before a Swiftplay queue. In modes like URF, you now get your spells even when League is slow to answer.
 - **Loading screen:** “High damage” and “Great vision” now depend on the lane someone plays, so mid laners don’t get “High damage” as easily.
 - **Matchups:** You can now see when the tip against a champion is still loading.
 - **ARAM tier list:** The win rates now come from the same stats as the tiers.

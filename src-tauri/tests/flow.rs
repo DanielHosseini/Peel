@@ -12,7 +12,7 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, sy
 macro_rules! parts { ($($name:ident => $part:ident),*) => { $(#[test] fn $name() { alone(stringify!($part), &empty(stringify!($part)), false); let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("peel-{}-{}", stringify!($part), std::process::id()))); })* } }
 parts!(a_lost_connection_keeps_what_you_changed_and_a_dodge_does_not => reconnect, a_refused_page_is_not_your_change => refused, a_slow_client_is_not_your_change => slow, every_rune_page_is_in_leagues_own_menu => menu, few_rune_pages_hold_the_best_one => room, a_rune_page_you_edit_is_yours => edited, a_refusal_is_shown_once => once, a_page_you_pick_while_ours_are_written_stays => grab,
     classic_writes_nothing => classic, an_empty_list_is_asked_for_twice => sets, the_client_knows_the_patch => patch, a_banned_champion_makes_room_for_the_next => bans, flash_starts_on_the_key_you_play_it_on => flash, mayhem_ranks_by_its_own_list => mayhem, the_graphs_join_the_result => after, another_account_is_not_compared_with_the_last => accounts, a_new_level_shows_at_once => level, the_overlay_stays_hidden_for_one_game => hidden, everyone_is_looked_up_in_every_mode => modes, every_mode_gets_its_spells => spells, your_spells_are_never_overwritten => hands, a_click_takes_the_champion => take,
-    a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away);
+    a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away, a_rune_page_picked_before_the_champion_is_yours => early, runes_chosen_before_the_queue_stay => swift, a_slow_list_of_spells_is_asked_for_again => late_list);
 // Only Windows asks League for its window mode. On a Mac the overlay lies over the game in every one.
 #[cfg(windows)]
 parts!(borderless_changes_nothing_else => borderless);
@@ -1044,4 +1044,83 @@ async fn level() {
     }
     println!("milliseconds until a new level shows: {took:?}");
     assert!(took.iter().all(|t| *t < 450), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn early() {
+    let c = Client::open().await;
+    let other = json!({ "id": 2, "name": "Also mine", "selectedPerkIds": [8112, 8126, 8138, 8135, 8304, 8345, 5005, 5008, 5001] });
+    c.now(|w| w.pages.push(other));
+    let (_app, e) = engine(&c).await;
+    let start = async || {
+        c.now(|w| w.phase = "Lobby");
+        until(&e, &c, "left", |s, _| s.phase == "idle" && s.select.is_none()).await;
+        c.now(|w| { w.phase = "ChampSelect"; w.id += 1; (w.champ, w.hover, w.current) = (0, 53, 1); });
+        until(&e, &c, "no champion yet", |s, _| s.select.as_ref().is_some_and(|x| x.champ == 0)).await;
+        nap(300).await;
+    };
+    let lock = || c.now(|w| w.champ = 53);
+    // Nothing touched, though League tells about the page once more.
+    start().await;
+    c.look(|w| c.tell_page(w));
+    nap(300).await;
+    lock();
+    until(&e, &c, "ours", |s, w| all_saved(s, w) && uses(s, w, USUAL[0])).await;
+    // Another page of yours, picked before you had a champion.
+    start().await;
+    c.pick(8112);
+    nap(300).await;
+    lock();
+    until(&e, &c, "the page you picked", |s, _| runes(s) == "yours").await;
+    nap(500).await;
+    assert_eq!(c.look(|w| w.page().0), 8112);
+    // The same page, with another rune in it.
+    start().await;
+    c.now(|w| w.pages[0]["selectedPerkIds"][3] = json!(8017));
+    c.look(|w| c.tell_page(w));
+    nap(300).await;
+    lock();
+    until(&e, &c, "the page you changed", |s, _| runes(s) == "yours").await;
+    assert_eq!(c.look(|w| w.page().0), 8005);
+    // One of ours is no such change, also after one of yours.
+    start().await;
+    c.pick(8112);
+    nap(300).await;
+    c.pick(USUAL[0]);
+    nap(300).await;
+    lock();
+    until(&e, &c, "ours again", |s, w| uses(s, w, USUAL[0])).await;
+    // League can make a page for the champion by itself, so that one isn't your choice.
+    c.now(|w| w.pages.push(json!({ "id": 3, "name": "Recommended", "selectedPerkIds": [8010, 9111, 9104, 8014, 8304, 8345, 5005, 5008, 5001], "recommendationChampionId": 53 })));
+    start().await;
+    c.pick(8010);
+    nap(300).await;
+    lock();
+    until(&e, &c, "ours after League's own", |s, w| uses(s, w, USUAL[0])).await;
+    // Another app writes its own page the moment you lock in. As before, the last one to write decides.
+    start().await;
+    c.now(|w| { w.champ = 53; w.current = 2; });
+    until(&e, &c, "ours after the other app's", |s, w| uses(s, w, USUAL[0])).await;
+}
+
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn swift() {
+    let c = Client::open().await;
+    let (_app, e) = engine(&c).await;
+    c.now(|w| { (w.queue, w.kind, w.skip, w.champ) = (480, "SWIFTPLAY", true, 53); w.phase = "ChampSelect"; });
+    until(&e, &c, "a champion with runes", |s, _| s.select.as_ref().is_some_and(|x| x.champ == 53 && !x.runes.is_empty())).await;
+    nap(700).await;
+    assert_eq!((runes(&e.state.lock().unwrap()), c.look(|w| w.writes.iter().filter(|w| w.contains("/lol-perks/")).count())), ("off".into(), 0));
+    e.choose_rune(0).await;
+    until(&e, &c, "taken once you click it", |s, w| uses(s, w, USUAL[0])).await;
+}
+
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn late_list() {
+    let c = Client::open().await;
+    let (_app, e) = engine(&c).await;
+    c.now(|w| { w.offer = json!([{ "id": 4, "gameModes": ["URF"] }, { "id": 14, "gameModes": ["URF"] }, { "id": 3, "gameModes": ["URF"] }]); w.slow = vec![("GET /lol-game-data/assets/v1/summoner-spells.json", 1500)]; (w.queue, w.kind, w.role, w.champ, w.spells) = (900, "URF", "", 89, [4, 3]); w.phase = "ChampSelect"; });
+    until(&e, &c, "a champion", |s, _| s.select.as_ref().is_some_and(|x| x.champ == 89)).await;
+    c.now(|w| w.slow.clear());
+    until(&e, &c, "set after all", |_, w| w.spells == [4, 14]).await;
 }
