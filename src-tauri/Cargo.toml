@@ -1,6 +1,6 @@
 [package]
 name = "peel"
-version = "0.3.0"
+version = "0.3.1"
 description = "A League of Legends companion that stays out of your way"
 edition = "2024"
 default-run = "peel"
