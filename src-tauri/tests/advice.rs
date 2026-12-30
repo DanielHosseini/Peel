@@ -105,6 +105,22 @@ fn counters_change_the_order_and_say_why() {
     assert_eq!((p[0].champ, p[0].why.as_str(), p[1].why.as_str()), (2, "Beats Caitlyn", "Struggles into Caitlyn"));
 }
 
+/// The real numbers of top lane in patch 26.24. Zac was the best pick there, because win rate was all that counted.
+#[test]
+fn picks_start_from_the_tier_list() {
+    let at = |champ, tier, place, games, wins| Rate { tier: Some(tier), place, ..r(champ, games, wins) };
+    let (malphite, garen, zac) = (54, 86, 154);
+    let base = [at(zac, 4, 41, 19_363, 10_091), at(garen, 1, 2, 265_552, 134_625), at(malphite, 1, 1, 251_116, 128_902), at(10, 2, 3, 92_058, 47_916), at(9, 5, 63, 30_000, 14_000), Rate { tier: None, ..r(8, 90_000, 40_000) }];
+    let order = |foe: &[Rate], n| picks(&base, (!foe.is_empty()).then_some(("Pantheon", foe)), |_| true, |_| None, n).iter().map(|p| p.champ).collect::<Vec<_>>();
+    assert_eq!(order(&[], 6), [malphite, garen, 10, zac, 9, 8], "as in the tier list, and one without a place counts like the last");
+    assert_eq!(picks(&base, None, |_| true, |_| None, 4).iter().map(|p| p.grade).collect::<String>(), "SSAC");
+    // Malphite 53.8 and Zac 54.7 against Pantheon: a little better isn't enough from so far down.
+    assert_eq!(order(&[r(malphite, 9000, 4845), r(zac, 1500, 830)], 1), [malphite]);
+    // A really good matchup is, and a bad one takes even the first one down.
+    assert_eq!(order(&[r(malphite, 9000, 4600), r(zac, 5000, 2900)], 1), [zac]);
+    assert_eq!(order(&[r(malphite, 9000, 4100)], 2), [garen, 10]);
+}
+
 /// The one thing about a team that shows in the results of real games.
 #[test]
 fn picks_bring_the_damage_your_team_is_short_of() {
@@ -118,9 +134,10 @@ fn picks_bring_the_damage_your_team_is_short_of() {
     assert!(short_of(&[]).is_none());
     // Only a good reason among others: it can't make a bad champion the best one.
     let need = |c: i64| (c == 2).then_some((0.029, "magic"));
-    let v = |rate: i64, foe| picks(&[r(1, 100_000, 51_000), r(2, 100_000, rate)], foe, |_| true, need, 2);
-    assert_eq!((v(50_000, None)[0].champ, v(50_000, None)[0].why.as_str(), v(45_000, None)[0].champ), (2, "Your team needs magic damage", 1));
-    assert_eq!(v(50_000, Some(("Caitlyn", &[r(2, 6000, 3300)][..])))[0].why, "Beats Caitlyn, and your team needs magic damage");
+    let at = |champ, place| Rate { tier: Some(2), place, ..r(champ, 100_000, 50_000) };
+    let v = |place: i64, foe| picks(&[at(1, 1), at(2, place), at(3, 50)], foe, |_| true, need, 2);
+    assert_eq!((v(20, None)[0].champ, v(20, None)[0].why.as_str(), v(40, None)[0].champ), (2, "Your team needs magic damage", 1));
+    assert_eq!(v(20, Some(("Caitlyn", &[r(2, 6000, 3300)][..])))[0].why, "Beats Caitlyn, and your team needs magic damage");
 }
 
 #[test]

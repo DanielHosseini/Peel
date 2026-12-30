@@ -11,7 +11,7 @@ export async function statics() {
 const seat = (champ: number, role = "", me = false, locked = champ > 0) => ({ champ, role, me, locked });
 const roles = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
 const base: State = { phase: "idle", mode: "rift", select: null, game: null, after: null, lobby: null, noStats: false, fullscreen: new URLSearchParams(location.search).has("fullscreen"), campTimers: new URLSearchParams(location.search).get("timers") === "on", hidden: false, away: false };
-const p = (champ: number, rate: number, games: number, why: string) => ({ champ, rate, games, why });
+const p = (champ: number, rate: number, games: number, why: string, grade = " ") => ({ champ, rate, games, why, grade });
 const m = (champ: number, rate: number, grade: string, place: number, own: string) => ({ ...p(champ, rate, 0, `Number ${place}${own || " of 173"}`), grade, place });
 const ban = (champ: number, grade: string, rate: number, games: number, why: string, role = "UTILITY") => ({ ...p(champ, rate, games, why), grade, role });
 const buy = (item: number, gold: number, why: string, boots = false) => ({ item, gold, why, boots });
@@ -73,7 +73,7 @@ function sample(k: string): State {
   const sel = {
     allies: [86, 254, 103, 222, 0].map((c, i) => seat(c, roles[i], i === 4)), enemies: [[122, "TOP"], [64, "JUNGLE"], [0, ""], [51, "BOTTOM"], [89, "UTILITY"]].map(([c, r]) => seat(c as number, r as string)), banned: [25, 412], bench: [], hasBench: false, offered: false, shown: [], best: { champ: 16, text: "", why: "" }, free: free([16, 25, 53]),
     step: "pick" as const, endsAt: Date.now() + 24000, role: "UTILITY", champ: 0, foe: 89, tip: "", waiting: false, combos: [], skills: null, about: null, augments: [], shop: "saved", spells: q.has("spells") ? [6, 7] : [14, 4], bestSpells: [14, 4], spellState: q.get("spells") || "set", spellNote: noted ? { spells: [14, 4], moved: noted === "moved" } : null, ways: [], way: 0, wayWhy: "", runeState: "off", runeOn: false, rune: 0, runes: [],
-    picks: [p(16, 0.531, 90412, "Beats Leona, and your team needs magic damage"), p(25, 0.524, 80655, "Beats Leona"), p(53, 0.503, 70508, "Even into Leona")],
+    picks: [p(16, 0.531, 90412, "Beats Leona, and your team needs magic damage", "S"), p(25, 0.524, 80655, "Beats Leona", "S"), p(53, 0.503, 70508, "Even into Leona", "A")],
     bans: [ban(25, "S", 0.531, 7204, "Beats Blitzcrank"), ban(412, "S", 0.511, 282400, "Picked in 14% of games"), ban(201, "S", 0.517, 104900, "Picked in 5% of games")],
     teamBans: [ban(14, "S", 0.544, 121300, "Picked in 6% of games", "JUNGLE"), ban(245, "S", 0.516, 110400, "Picked in 6% of games", "MIDDLE"), ban(4, "A", 0.509, 121000, "Picked in 6% of games", "MIDDLE")],
   };

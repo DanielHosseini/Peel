@@ -8,7 +8,7 @@ pub fn steady(wins: i64, games: i64, prior: f64, weight: f64) -> f64 { (wins as 
 fn pct(x: f64) -> String { format!("{:.0}%", x * 100.0) }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Pick { pub champ: i64, pub rate: f64, pub games: i64, pub why: String, /** letter and place in the Mayhem list, ' ' and 0 elsewhere */ pub grade: char, pub place: i64 }
+pub struct Pick { pub champ: i64, pub rate: f64, pub games: i64, pub why: String, /** its letter in Mayhem or in your lane, ' ' elsewhere */ pub grade: char, /** in the Mayhem list, 0 elsewhere */ pub place: i64 }
 
 /// How much more or less a team on the Rift wins by how many of its five champions deal magic damage, on top of how good those champions are.
 /// Measured on 27 December 2026 in 48,121 ranked games of 2023, Silver to Diamond, with `magical` as it is here, and about the same in every rank. In the same games it made no difference
@@ -27,24 +27,31 @@ pub fn short_of(team: &[(Option<&Champ>, &str)]) -> Option<(bool, f64)> {
     (gain.abs() >= 0.015).then_some((gain > 0.0, gain.abs()))
 }
 
-/// `foe` is your lane opponent, with how every champion in the lane did against them. `brings` is for a champion with the damage your team is short of: how much that is worth, and which kind.
+/// How much the tier list of a lane counts from its first place to its last, next to a win rate. Win rates alone put champions on top that hardly anyone plays there, such as Zac top, a C with 52.1%.
+/// Our own number, tried on 12 real matchups of patch 26.24: a matchup is mostly worth some 2 points more or less, so a very good one makes up for about 25 places, and a slightly better one doesn't.
+const LIST: f64 = 0.05;
+/// Goes by the tier list, and moves a champion up or down for how it does against your lane opponent and for the damage your team is short of.
+/// `foe` is that opponent, with how every champion in the lane did against them. `brings` is for a champion with the damage your team is short of: how much that is worth, and which kind.
 pub fn picks(base: &[Rate], foe: Option<(&str, &[Rate])>, allowed: impl Fn(i64) -> bool, brings: impl Fn(i64) -> Option<(f64, &'static str)>, n: usize) -> Vec<Pick> {
     let total: i64 = base.iter().map(|r| r.games).sum();
     let floor = 100.max(total / 400);
+    let last = base.iter().map(|r| r.place).max().unwrap_or(0).max(1) as f64;
     let mut out: Vec<(f64, Pick)> = base.iter().filter(|r| r.games >= floor && allowed(r.champ)).map(|r| {
         let own = steady(r.wins, r.games, 0.5, 400.0);
-        let (mut score, mut rate) = (own, own);
+        let (mut score, mut rate) = (if r.tier.is_some() { LIST * (1.0 - r.place as f64 / last) } else { 0.0 }, own);
         let mut why: String = if r.picked < 0.01 { "Rarely picked".into() } else { format!("Picked in {} of games", pct(r.picked)) };
         if let Some((name, v)) = foe.and_then(|(n, rows)| Some((n, rows.iter().find(|v| v.champ == r.champ)?))) {
             let into = steady(v.wins, v.games, own, 400.0);
-            (score, rate) = (into, into);
+            // Only what this opponent changes. How good the champion is anyway is in its place already.
+            score += into - own;
+            rate = into;
             why = if into >= 0.515 { format!("Beats {name}") } else if into >= 0.495 { format!("Even into {name}") } else { format!("Struggles into {name}") };
             if let Some((_, kind)) = brings(r.champ) { why += &format!(", and your team needs {kind} damage"); }
         } else if let Some((_, kind)) = brings(r.champ) { why = format!("Your team needs {kind} damage"); }
         score += brings(r.champ).map_or(0.0, |b| b.0);
-        (score, Pick { champ: r.champ, rate, games: r.games, why, grade: ' ', place: 0 })
+        (score, Pick { champ: r.champ, rate, games: r.games, why, grade: r.tier.map_or(' ', |t| grade(Some(t))), place: 0 })
     }).collect();
-    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.rate.total_cmp(&a.1.rate)));
     out.into_iter().take(n).map(|x| x.1).collect()
 }
 
