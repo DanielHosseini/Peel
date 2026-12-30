@@ -2,6 +2,12 @@
 
 The text below a version is also the text of its release.
 
+## 0.3.1
+
+- **Picks:** On Summoner’s Rift, the suggested picks now start from the tier list of your lane. A champion then moves up or down depending on your lane opponent and the damage your team needs. Before, they went by win rate alone, so a champion hardly anyone plays in that lane, like Zac top, could be the best pick. Each pick now shows its tier letter too.
+- **Your older games:** The first time you used Peel on an account, it only got your last 20 games. Now it gets up to 200, as far back as League still has them. It does that once for each account, the next time you’re signed in to it.
+- **Player names:** Everyone’s record on the loading screen now comes from League itself. In Summoner’s Rift games, Peel used to send the other players’ names to a stats site for that. It no longer does.
+
 ## 0.3.0
 
 - **Several accounts:** If you play on more than one account, Peel keeps the games, rank and champions of each. You switch between them at the top of the window, even while League is closed. New games show up once you sign in to that account.
