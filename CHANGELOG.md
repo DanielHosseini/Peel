@@ -2,6 +2,13 @@
 
 The text below a version is also the text of its release.
 
+## 0.3.0
+
+- **Several accounts:** If you play on more than one account, Peel keeps the games, rank and champions of each. You switch between them at the top of the window, even while League is closed. New games show up once you sign in to that account.
+- **Inhibitors:** When an inhibitor is destroyed, a countdown on the minimap shows when it’s back. You get it on Summoner’s Rift, in ARAM and in ARAM Mayhem, but not in Swiftplay.
+- **Jungle timers:** League has its own timers for every jungle camp on the minimap, and Peel can now turn them on for you. The switch is in Settings under Overlay. League has to be open, and you can’t change it during a game.
+- **Runes:** A rune page now has its blue outline only when League is using it. Before, the best page looked picked even when Peel hadn’t set it.
+
 ## 0.2.0
 
 - **Builds:** When players build your champion in more than one way, you can choose one after you lock in, such as crit, lethality or AP. It goes first in League’s shop, and the others stay below it. If you don’t choose, Peel goes by your lane opponent and by whether the enemies deal magic or physical damage.
