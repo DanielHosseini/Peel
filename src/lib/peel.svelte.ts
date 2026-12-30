@@ -203,7 +203,7 @@ export const call = async <T,>(cmd: string, args?: Record<string, unknown>): Pro
 /** What an account is called, and the part after the #. */
 export const nameOf = (a: Account | undefined) => { const [name, tag = ""] = (a?.name ?? "").split("#"); return [name || "Unnamed account", tag]; };
 /** What to show as someone's rank, or in Arena how well they know their champion. Empty while it is still being looked up. */
-export const standing = (p: Person) => (p.bot ? "Bot" : p.private ? "Private profile" : peel.state.mode !== "arena" ? p.rank || (p.waiting === 3 ? "" : "Unranked") : p.points === null ? "" : p.points ? `${mastery(p.points)} mastery` : "No mastery");
+export const standing = (p: Person) => (p.bot ? "Bot" : p.private ? "Private profile" : peel.state.mode !== "arena" ? p.rank || (p.waiting === 2 ? "" : "Unranked") : p.points === null ? "" : p.points ? `${mastery(p.points)} mastery` : "No mastery");
 /** The game's own picture of what is about to appear. */
 export const spawnIcon = (name: string) => `/objectives/${({ Dragon: "dragon", "Elder Dragon": "elder", "Void Grubs": "grubs", "Rift Herald": "herald", Baron: "baron" } as Record<string, string>)[name] ?? "relic"}.webp`;
 export const pct = (x: number) => `${(x * 100).toFixed(1)}%`;

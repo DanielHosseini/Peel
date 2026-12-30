@@ -87,6 +87,11 @@ impl Lcu {
     pub async fn get(&self, p: &str) -> Option<Value> { self.ask(p, 5).await }
     /// Match history of other players can take several seconds.
     pub async fn get_slow(&self, p: &str) -> Option<Value> { self.ask(p, 15).await }
+    /// Two hundred games took up to 19 seconds.
+    pub async fn get_long(&self, p: &str) -> Option<Value> { self.ask(p, 60).await }
+    /// Someone's most played ranked champions this season, which League looks up for Clash. It only reads, though it is a POST.
+    /// One player at a time: asked for ten at once, the client gave four (patch 16.24).
+    pub async fn scout(&self, puuid: &str) -> Option<Value> { self.send(Method::POST, "/lol-champion-mastery/v1/scouting", &json!([puuid]), "lookup").await.ok() }
     async fn ask(&self, p: &str, secs: u64) -> Option<Value> {
         let r = self.http.get(self.url(p)).header("Authorization", self.auth()).timeout(Duration::from_secs(secs)).send().await.ok()?;
         if !r.status().is_success() { return None; }

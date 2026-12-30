@@ -16,7 +16,7 @@ pub const DRAFT: &str = "draft";
 const DAY: i64 = 86_400_000;
 
 /// Raise this when the tables change, and teach `upgrade` the way there. A database with a higher number is left alone: a newer Peel made it.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 /// `keep` holds small things by kind and id, each as JSON. `accounts` has everyone who signed in here, and `at` is when that was last. `games` has a row for every game of an account:
 /// the line in your list, and the whole game once it was read. `pictures` are only those Peel compares the screen with, as the windows keep their own.
 /// No CHECK on the JSON: looking the file over at the start would then call all of it damaged for one bad row.
@@ -92,6 +92,8 @@ fn upgrade(db: &mut Connection) -> rusqlite::Result<()> {
     if old { t.execute_batch(FROM_1[1])?; }
     // Signing in brings the name too, so nothing depends on this.
     if old || nameless { let _ = t.execute(NAMES, []); }
+    // Until version 5 an account counted as read to the end after twenty games, so League is asked once more.
+    if version(&t)? < 5 { t.execute("UPDATE accounts SET whole = 0", [])?; }
     // 0 stays 0 until the JSON files are in.
     if version(&t)? > 0 { t.pragma_update(None, "user_version", VERSION)?; }
     t.commit()
@@ -124,10 +126,10 @@ fn salvage(from: &Path, db: &mut Connection) -> rusqlite::Result<()> {
         if ![SETTINGS, SETS].contains(&kind.as_str()) { continue; }
         if let Ok(v) = bad.query_row("SELECT value FROM keep WHERE kind = ?1 AND id = ?2", params![kind, id], |r| r.get::<_, String>(0)) { if fine(&v) { t.execute("INSERT OR IGNORE INTO keep VALUES (?1, ?2, ?3)", params![kind, id, v])?; } }
     }
-    // The file can be from before accounts had a picture, or a name.
-    if let Some(mut q) = ["name, icon", "name, NULL", "'', NULL"].iter().find_map(|new| bad.prepare(&format!("SELECT id, at, whole, rank, points, {new} FROM accounts")).ok()) {
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<i64>>(6)?)))?;
-        for a in rows.flatten().filter(|a| fine(&a.4)) { t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![a.0, a.1, a.2, a.3, a.4, a.5, a.6])?; }
+    // The file can be from before accounts had a picture, or a name. Some games may be lost, so none of them counts as read to the end.
+    if let Some(mut q) = ["name, icon", "name, NULL", "'', NULL"].iter().find_map(|new| bad.prepare(&format!("SELECT id, at, rank, points, {new} FROM accounts")).ok()) {
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<i64>>(5)?)))?;
+        for a in rows.flatten().filter(|a| fine(&a.3)) { t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)", params![a.0, a.1, a.2, a.3, a.4, a.5])?; }
     }
     if let Ok(mut one) = bad.prepare("SELECT at, made, past, seen, report FROM games WHERE account = ?1 AND id = ?2") {
         for (account, id) in ids("games", "account", "id") {
@@ -245,7 +247,7 @@ impl Store {
 /// `old` comes from the files of before, and changes nothing that is there already.
 fn put_me(t: &Transaction, id: &str, me: &Me, at: i64, most: usize, old: bool) -> rusqlite::Result<()> {
     let or = |update: &str| if old { "NOTHING".to_string() } else { format!("UPDATE SET {update}") };
-    t.execute(&format!("INSERT INTO accounts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO {}", or("at = excluded.at, whole = excluded.whole, rank = excluded.rank, points = excluded.points, name = excluded.name, icon = excluded.icon")), params![id, at, me.whole, me.rank, json(&me.points), me.name, me.icon])?;
+    t.execute(&format!("INSERT INTO accounts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO {}", or("at = excluded.at, whole = excluded.whole, rank = excluded.rank, points = excluded.points, name = excluded.name, icon = excluded.icon")), params![id, at, me.whole && !old, me.rank, json(&me.points), me.name, me.icon])?;
     // How you played comes with the whole game, and has its own column. Here it is only filled in, for games from before the database.
     let mut q = t.prepare(&format!("INSERT INTO games (account, id, at, past, seen) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO {}", or("at = excluded.at, past = excluded.past WHERE past <> excluded.past")))?;
     for g in me.games.iter().take(most) { q.execute(params![id, g.id, g.at, json(&Past { seen: None, ..g.clone() }), g.seen.as_ref().map(json)])?; }

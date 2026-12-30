@@ -240,7 +240,7 @@ fn the_old_files_move_into_the_database() {
         assert_eq!((get(patch::KIND, "")["at"].as_i64(), get(patch::KIND, "patch-26-24-notes")["at"].as_i64(), get(statics::KIND, "")), (Some(3), Some(4), Value::Null));
         let b = db.book(100);
         let me = b.me().unwrap();
-        assert_eq!((b.all.len(), me.whole, me.rank.as_str(), me.points[&53]), (2, true, "Gold IV", 9));
+        assert_eq!((b.all.len(), me.whole, me.rank.as_str(), me.points[&53]), (2, false, "Gold IV", 9), "older games are asked for once more");
         assert_eq!((me.games.iter().map(|g| g.id).collect::<Vec<_>>(), me.games[0].seen.as_ref().map(|s| s.kill_share)), (vec![2, 1], Some(0.7)));
     }
     assert_eq!(there(&d, &["settings.json", "games-1.json", "item-sets-42.json", &format!("{}.json", opgg::KIND), "notes-1.json", "statics-8.json", "statics.json", "statics-6.json", "opgg-7.json"]), [false; 9]);
@@ -340,7 +340,7 @@ fn the_first_database_gets_real_accounts() {
         let db = Store::open(&d);
         let b = db.book(100);
         let me = b.me().unwrap();
-        assert_eq!((b.last.as_str(), b.all.len(), me.whole, me.rank.as_str(), me.points[&53], me.games.len()), ("me", 2, true, "Gold IV", 9, 2));
+        assert_eq!((b.last.as_str(), b.all.len(), me.whole, me.rank.as_str(), me.points[&53], me.games.len()), ("me", 2, false, "Gold IV", 9, 2), "it only had twenty when it said that this was all");
         assert!(me.games.iter().all(|g| g.seen.is_some()) && db.report("me", 2).is_some_and(|r| r.1 && r.0["won"] == true) && b.all["nobody"].games.len() == 1);
         assert!(db.get::<Value>("account", "me").is_none() && db.get::<Value>(store::SETTINGS, "").unwrap()["flash"] == "left");
     }
@@ -378,11 +378,12 @@ fn accounts_from_before_names_and_pictures() {
     for _ in 0..2 {
         let db = Store::open(&d);
         let b = db.book(9);
-        assert_eq!((names(&db), b.last.as_str(), b.all["me"].rank.as_str(), b.all["me"].points[&53], b.all["me"].games.len(), b.all["me"].whole), (["Newer", "Second", ""].map(String::from), "me", "Gold IV", 9, 4, true));
+        assert_eq!((names(&db), b.last.as_str(), b.all["me"].rank.as_str(), b.all["me"].points[&53], b.all["me"].games.len(), b.all["me"].whole), (["Newer", "Second", ""].map(String::from), "me", "Gold IV", 9, 4, false));
     }
     // Signing in brings the whole name, and it is there at the next start.
     { let db = Store::open(&d); assert!(db.put_me("other", &Me { name: "Second#EUW".into(), ..games(1..=2) })); }
     assert_eq!((names(&Store::open(&d)), Store::open(&d).book(9).last), (["Newer", "Second#EUW", ""].map(String::from), "other".into()));
+    assert_eq!(["me", "other"].map(|who| Store::open(&d).book(9).all[who].whole), [false, true], "read to the end by now, and that stays");
     // Version 3 had the names, and they stay as they are.
     let c = rusqlite::Connection::open(d.join(store::FILE)).unwrap();
     c.execute_batch("ALTER TABLE accounts DROP COLUMN icon; PRAGMA user_version = 3;").unwrap();

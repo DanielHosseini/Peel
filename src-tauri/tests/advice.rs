@@ -573,10 +573,10 @@ fn a_record_from_another_mode_does_not_stay() {
     assert_eq!((p.on, p.recent), (Some([30, 50]), Some([12, 17])));
 }
 
-/// The stats service has ranked records only, so other modes send it nobody's name.
+/// They say nothing about another mode.
 #[test]
-fn names_are_sent_on_the_rift_only() {
-    assert_eq!(["rift", "aram", "mayhem", "arena", "classic", "other"].map(|m| now(m).sends_names()), [true, false, false, false, false, false]);
+fn ranked_records_are_for_the_rift_only() {
+    assert_eq!(["rift", "aram", "mayhem", "arena", "classic", "other"].map(|m| now(m).ranked()), [true, false, false, false, false, false]);
 }
 
 /// In Arena, One for All and Swiftplay a champion can be there more than once.
@@ -666,7 +666,7 @@ fn each_team_and_its_damage() {
     let mut t = vec![p(1, true, "Gold II"), p(1, true, "Gold IV flex"), p(1, true, ""), p(1, false, "Diamond I"), p(1, false, "Grandmaster")];
     let ranks = |t: &[Person]| look(t, "aram", &known).into_iter().map(|s| (s.rank, s.ranked)).collect::<Vec<_>>();
     assert_eq!(ranks(&t), [("Gold III".into(), 2), ("Master".into(), 2)]);
-    t[2].waiting = 3;
+    t[2].waiting = 2;
     assert_eq!(ranks(&t)[0], (String::new(), 0), "not before everyone's rank is in");
     assert_eq!(ranks(&team(&[1], &[2])), [("Unranked".into(), 0), ("Unranked".into(), 0)]);
     let mean = |r: &[&str]| lobby::average(r.iter().copied()).0;
@@ -744,17 +744,12 @@ fn chips_on_the_loading_screen_need_evidence() {
     assert!(lobby::chips(&t[..3], &now("rift"), |c| format!("#{c}")).iter().flatten().all(|c| c.text != "High damage"));
 }
 
-/// Looks up a well-known public professional account.
+/// As the client gave it on 30 December 2026.
 #[test]
-fn opgg_knows_players() {
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let o = Opgg::new("test");
-        let v = o.player("Hide on bush", "KR1", "KR").await.unwrap();
-        let first = v["data"]["summoner"]["most_champions"]["champion_stats"][0]["id"].as_i64().unwrap();
-        let r = lobby::read_season(&v, first).unwrap();
-        assert!(r[1] > 0 && r[0] <= r[1], "{r:?}");
-        assert!(o.player("nobody at all here", "XQZ9", "EUW").await.is_err());
-    });
+fn ranked_records_come_from_the_client() {
+    let v = json!([{ "playerId": 1, "puuid": "a", "topMasteries": [], "topSeasonChampions": [{ "championId": 14, "winCount": 2, "gameCount": 3, "kda": 2.0 }, { "championId": 4, "winCount": 0, "gameCount": 0, "kda": 0.0 }] }]);
+    assert_eq!([14, 4, 9].map(|c| lobby::read_season(&v, c)), [Some([2, 3]), None, None], "a champion without games only fills the list");
+    assert!([json!([]), json!({}), serde_json::Value::Null].iter().all(|v| lobby::read_season(v, 14).is_none()));
 }
 
 #[test]
@@ -1422,16 +1417,15 @@ fn your_games_are_kept_and_never_counted_twice() {
 
 #[test]
 fn reading_games_leaves_no_hole() {
-    // Newest first, twenty to a page, as the client gives them.
-    let page = |from: i64| (from - 19..=from).rev().map(|id| mine::Past { id, at: id, ..Default::default() }).collect::<Vec<_>>();
+    let games = |ids: std::ops::RangeInclusive<i64>| ids.rev().map(|id| mine::Past { id, at: id, ..Default::default() }).collect::<Vec<_>>();
     let mut me = mine::Me::default();
-    assert!(!me.take(page(100), 0, 0, false) && !me.take(page(80), 20, 100, false));
-    assert!(me.take(page(80), 40, 80, false) && me.whole, "the same page again is the end");
-    // Fifty games later the round is cut short after one page. The next one must go on past what it has.
-    assert!(!me.take(page(150), 0, 0, true) && !me.whole);
-    assert!(!me.take(page(150), 0, 0, false) && !me.take(page(130), 20, 150, false) && !me.take(page(110), 40, 130, false));
-    assert!(me.games.windows(2).all(|w| w[0].id == w[1].id + 1), "no game is missing in between");
-    assert!(me.take(page(90), 0, 0, true), "nothing new, so done at once");
+    assert!(!me.take(games(81..=100), false) && !me.whole, "twenty is all the client remembers, and not all there is");
+    assert!(me.take(games(44..=100), false) && me.whole, "fewer than it was asked for, so these are all");
+    assert!(me.take(games(82..=101), true), "one new game, and the rest is known");
+    // Fifty games later the newest twenty don't reach what was there.
+    assert!(!me.take(games(132..=151), true) && !me.whole);
+    assert!(me.take(games(1..=151), false) && me.games.windows(2).all(|w| w[0].id == w[1].id + 1), "no game is missing in between");
+    assert!(mine::Me::default().take(vec![], false) && !mine::Me::default().take(games(1..=20), true), "none at all, and twenty since the last look");
 }
 
 #[test]

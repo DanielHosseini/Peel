@@ -95,7 +95,7 @@ You get the gold lead by minute, a map of where people died, what went well and 
 
 - **Hack the game.** Riot’s terms forbid hacks, cheats and bots, so Peel injects nothing into League and never reads or changes its memory. It uses what League shares with other programs, and the picture on your screen.
 - **Play for you.** Peel never presses a key or clicks anything in the game.
-- **Take your data.** Your saved games, with the names of everyone in them, and your settings stay on your own computer. We don’t collect or store any of it. Your name is never sent anywhere. There’s no account, and no ads or tracking.
+- **Take your data.** Your saved games, with the names of everyone in them, and your settings stay on your own computer. We don’t collect or store any of it. Peel doesn’t send anyone’s name anywhere. There’s no account, and no ads or tracking.
 
 On Windows, everything Peel saves is in `%APPDATA%\gg.peelapp\peel.db`.
 

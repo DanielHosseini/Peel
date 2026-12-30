@@ -166,11 +166,6 @@ impl Opgg {
             }
         })
     }
-    /// One player's most played ranked champions this season. Never kept, not even without their name: anyone could test whether a name they know is in there.
-    pub async fn player(&self, name: &str, tag: &str, region: &str) -> Result<Value, String> {
-        let f = ["data.summoner.most_champions.champion_stats[].{id,play,win}"];
-        parse(&self.call("lol_get_summoner_profile", json!({ "game_name": name, "tag_line": tag, "region": region, "desired_output_fields": f })).await?)
-    }
     async fn call(&self, tool: &str, args: Value) -> Result<String, String> {
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } });
         let r = self.http.post(URL).header("Accept", "application/json, text/event-stream").json(&body).send().await.map_err(|e| e.to_string())?;

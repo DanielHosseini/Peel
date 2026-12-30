@@ -156,7 +156,7 @@ pub struct Engine<R: Runtime = Wry> {
     began: Mutex<Option<Instant>>, /** inhibitors that are down, and when they fell */ fell: Mutex<Vec<(usize, f64)>>, /** when the shortcut was last pressed */ pressed: Mutex<Option<Instant>>,
     composing: tokio::sync::Mutex<()>,
     /// Goes up with every game, so lookups for an old one stop.
-    lobby_run: AtomicU64, shop_run: AtomicU64, /** goes up with every note about your spells, so an old one doesn't take a new one away */ note_run: AtomicU64,
+    lobby_run: AtomicU64, /** the same for reading your list */ read_run: AtomicU64, shop_run: AtomicU64, /** goes up with every note about your spells, so an old one doesn't take a new one away */ note_run: AtomicU64,
     /// Your own games and champions, for the start pages. The locks keep two readers from asking the client at once: for the list, and for whole games, which can take minutes the first time.
     pub book: RwLock<Book>, /** what each champion's damage is made of */ hits: RwLock<damage::Learned>, reading: tokio::sync::Mutex<()>, studying: tokio::sync::Mutex<()>,
 }
@@ -181,6 +181,8 @@ const LATE: &str = "Champion select is over, so your runes stay as they are";
 const NOTED: Duration = Duration::from_secs(10);
 /// For this long after a change League may still show the old rune page.
 const SETTLE: Duration = Duration::from_secs(3);
+/// How long League's client gives its first answer about someone's games again, whatever it is asked, in milliseconds. That is 300 seconds at most (patch 16.24), and a little more to be sure. The tests make it short.
+pub static MEMORY: AtomicU64 = AtomicU64::new(330_000);
 
 /// Nothing more will come for this game. No timeline yet means it's too early, but a game older than a day won't get one any more.
 fn settled(game: &Value, line: &Value) -> bool { !line.is_null() || game["gameCreation"].as_i64().is_some_and(|t| now_ms() as i64 - t > 86_400_000) }
@@ -202,7 +204,7 @@ impl<R: Runtime> Engine<R> {
         Arc::new(Self {
             app, now: RwLock::new(Arc::new(s)), look: Default::default(), stats, state: Mutex::new(state), screen: Default::default(), settings: RwLock::new(Settings::load()), client: RwLock::new(None), queue: Mutex::new(0), began: Default::default(), fell: Default::default(), pressed: Default::default(), kind: Default::default(), offered: Default::default(),
             history: Default::default(), game_id: Default::default(), last_game: Default::default(), drafting: Default::default(), cards: Default::default(), pause: Default::default(), pause_run: Default::default(), pickable: Default::default(), draft: Default::default(), chosen: Default::default(), built: Default::default(), put: Default::default(),
-            suggested: Default::default(), start: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
+            suggested: Default::default(), start: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), read_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
         })
     }
     pub fn s(&self) -> Arc<Statics> { self.now.read().unwrap().clone() }
@@ -417,17 +419,23 @@ impl<R: Runtime> Engine<R> {
             if let Some((id, ..)) = signed_in(&c).await {
                 // Another account plays in its own way, so nothing of the last one may be left.
                 { let mut h = e.history.write().unwrap(); if h.0 != id { *h = (id.clone(), Value::Null); } }
-                if let Some(h) = c.get_slow(&history_of(&id, 0)).await { *e.history.write().unwrap() = (id, h); }
+                if let Some(h) = e.my_games(&c, &id, 20).await { *e.history.write().unwrap() = (id, newest(h)); }
             }
             e.learn_flash();
             e.compose().await;
         });
     }
 
+    /// Your own list, for everything that needs it. While older games are missing each question is for all of them, because the first one decides what the others get.
+    async fn my_games(&self, c: &Lcu, id: &str, count: usize) -> Option<Value> {
+        let whole = self.book.read().unwrap().all.get(id).is_some_and(|m| m.whole);
+        c.get_long(&history_of(id, if whole { count } else { mine::ASK })).await
+    }
     /// Your games for the start pages: the first time as far back as the client goes, later only what is new.
     fn read_games(self: &Arc<Self>, c: &Lcu) {
+        let run = self.read_run.fetch_add(1, SeqCst) + 1;
         let (e, c) = (self.clone(), c.clone());
-        tauri::async_runtime::spawn(async move {
+        tauri::async_runtime::spawn(async move { for again in 0.. {
             let one = e.reading.lock().await;
             let Some((id, name, icon)) = signed_in(&c).await else { return };
             let (rank, points) = (format!("/lol-ranked/v1/ranked-stats/{id}"), "/lol-champion-mastery/v1/local-player/champion-mastery");
@@ -442,21 +450,20 @@ impl<R: Runtime> Engine<R> {
             });
             // A draft that started before this was known.
             e.compose().await;
+            e.till_quiet().await;
             let known = e.book.read().unwrap().me().is_some_and(|m| m.whole);
-            let mut last = 0;
-            for from in (0..mine::ASK).step_by(20) {
-                e.till_quiet().await;
-                let Some(v) = c.get_slow(&history_of(&id, from)).await else { return };
-                let page = mine::read(&v);
-                let (first, mut done) = (page.first().map_or(0, |g| g.id), false);
-                e.write_book(&id, |m| { let look = |m: &mine::Me| (m.games.len(), m.games.first().map(|g| g.id), m.whole); let old = look(m); done = m.take(page, from, last, known); old != look(m) });
-                last = first;
-                if done { break; }
-            }
+            let Some(v) = e.my_games(&c, &id, 20).await else { return };
+            // The same twenty again and again: then there are no others.
+            let (page, mut done) = (mine::read(&v), false);
+            e.write_book(&id, |m| { let look = |m: &mine::Me| (m.games.len(), m.games.first().map(|g| g.id), m.whole); let old = look(m); done = m.take(page, known || again == 3); old != look(m) });
             drop(one);
             e.find_icons(&c).await;
             e.study(&c, &id).await;
-        });
+            if done { return; }
+            // Something else asked League for only twenty, such as your profile there. Until it forgets that, it says nothing else.
+            tokio::time::sleep(Duration::from_millis(MEMORY.load(SeqCst))).await;
+            if e.read_run.load(SeqCst) != run { return; }
+        } });
     }
     /// The pictures of accounts that haven't signed in since Peel keeps them. League tells those too.
     async fn find_icons(&self, c: &Lcu) {
@@ -536,7 +543,7 @@ impl<R: Runtime> Engine<R> {
     /// Your last games, but only when they are this account's.
     fn games_of(&self, id: &str) -> Value { let h = self.history.read().unwrap(); if h.0 == id { h.1.clone() } else { Value::Null } }
     /// The last games of any account, for what is usual there. League also knows those of accounts that aren't signed in. Null when it doesn't answer.
-    async fn usual(&self, c: &Lcu, id: &str) -> Value { let h = self.games_of(id); if h.is_null() { c.get_slow(&history_of(id, 0)).await.unwrap_or_default() } else { h } }
+    async fn usual(&self, c: &Lcu, id: &str) -> Value { let h = self.games_of(id); if h.is_null() { self.my_games(c, id, 20).await.map(newest).unwrap_or_default() } else { h } }
     /// One of an account's games in full, as after a game. Mostly from the database, and only otherwise from League, which also knows the games of accounts that aren't signed in.
     pub async fn game(&self, me: &str, id: i64) -> Result<Value, String> {
         let kept = store().report(me, id);
@@ -1253,16 +1260,16 @@ impl<R: Runtime> Engine<R> {
             if !now.rift() { for p in &mut team { p.role.clear(); } }
             let (ours, theirs) = team.into_iter().partition(|p| p.ours);
             team = [ours, theirs].into_iter().flat_map(|t: Vec<lobby::Person>| in_lanes(t, &tiers, |p| (p.champ, p.role.clone()))).map(|(p, role)| lobby::Person { role, ..p }).collect();
-            for p in &mut team { p.waiting = if p.bot { 0 } else { 3 }; p.note = lobby::note(p); }
+            for p in &mut team { p.waiting = if p.bot { 0 } else { 2 }; p.note = lobby::note(p); }
             // The mode goes with the players, or the window could draw them as those of another one.
             e.update(|s| { s.mode = now.mode.clone(); s.lobby = Some(Lobby { people: team.clone(), teams: damage::sides(&team, &now, &e.s().champs, &e.hits.read().unwrap()), ..Default::default() }); });
-            let region = c.get("/riotclient/region-locale").await.and_then(|v| v["region"].as_str().map(String::from)).unwrap_or_default();
-            // The client answers match history slowly and one by one, so ask for few at a time, your lane opponent first.
+            // The client works through match history one player at a time, some three seconds each. More at once isn't faster, and the last ones would run out of time.
+            // Two keep it busy, your lane opponent first.
             let role = team.iter().find(|p| p.me).map(|p| p.role.clone()).unwrap_or_default();
             team.sort_by_key(|p| if p.bot { 9 } else if !p.ours && !role.is_empty() && p.role == role { 0 } else if !p.ours { 1 } else if !p.me { 2 } else { 3 });
             let slow = Arc::new(tokio::sync::Semaphore::new(2));
             for p in team.into_iter().filter(|p| !p.bot) {
-                let (e, c, slow, region, now) = (e.clone(), c.clone(), slow.clone(), region.clone(), now.clone());
+                let (e, c, slow, now) = (e.clone(), c.clone(), slow.clone(), now.clone());
                 tauri::async_runtime::spawn(async move {
                     // `done` lookups are no longer waited for.
                     let show = |done: u8, f: &dyn Fn(&mut lobby::Person)| {
@@ -1277,44 +1284,35 @@ impl<R: Runtime> Engine<R> {
                         });
                     };
                     let (rank, points, who) = (format!("/lol-ranked/v1/ranked-stats/{}", p.puuid), format!("/lol-champion-mastery/v1/{}/champion-mastery", p.puuid), format!("/lol-summoner/v2/summoners/puuid/{}", p.puuid));
-                    // Waits longer for `who`: it says whose profile is private.
-                    let (rank, points, who) = tokio::join!(c.get(&rank), c.get(&points), c.get_slow(&who));
+                    // All of it at the same moment, and for every player: the client then has everyone's within two seconds. Waits longer for `who`: it says whose profile is private.
+                    let season = async { if now.ranked() { c.scout(&p.puuid).await } else { None } };
+                    let (rank, points, who, season) = tokio::join!(c.get(&rank), c.get(&points), c.get_slow(&who), season);
                     let (rank, points) = (rank.as_ref().map(lobby::read_rank).unwrap_or_default(), points.as_ref().and_then(|v| lobby::read_mastery(v, p.champ)));
+                    let on = season.and_then(|v| lobby::read_season(&v, p.champ));
                     let called = who.as_ref().and_then(|w| w["gameName"].as_str()).unwrap_or_default().to_string();
-                    // Someone who set their profile to private keeps it private here. All three lookups still count as done.
-                    if !p.me && who.as_ref().is_some_and(|w| w["privacy"] == "PRIVATE") { show(3, &|x| { x.private = true; x.name = called.clone(); }); return; }
-                    show(1, &|x| { (x.rank, x.tier) = rank.clone(); x.points = points; x.name = called.clone(); });
-                    // Turned off meanwhile: then no more names are sent.
-                    if e.lobby_run.load(SeqCst) != run { return; }
-                    let season = async {
-                        if !now.sends_names() { show(1, &|_| {}); return; }
-                        let v = match who.as_ref().and_then(|w| Some((w["gameName"].as_str()?, w["tagLine"].as_str()?))) {
-                            // Your own name is not sent anywhere: your record comes from the client alone.
-                            Some((name, tag)) if !p.me && !region.is_empty() => e.stats.player(name, tag, &region).await.ok(), _ => None };
-                        let r = v.and_then(|v| lobby::read_season(&v, p.champ));
-                        show(1, &|x| if let Some(r) = r { x.on = Some(r); x.ranked = true; });
-                    };
-                    let recent = async {
-                        let mut games: Vec<Value> = vec![];
-                        // Further back only for someone who plays this now and then, and after everyone else's first twenty.
-                        for from in [0, 20, 40] {
-                            let _one = slow.acquire().await;
-                            // This goes on during the game, where the same facts stay in view.
-                            if e.lobby_run.load(SeqCst) != run { return; }
-                            let Some(Value::Array(page)) = c.get_slow(&history_of(&p.puuid, from)).await.and_then(|mut v| v.pointer_mut("/games/games").map(Value::take)) else { break };
-                            // Past the end the client gives nothing, or the same page again.
-                            if page.is_empty() || games.first().is_some_and(|g| g["gameId"] == page[0]["gameId"]) { break; }
-                            games.extend(page);
-                            let (habits, r) = (lobby::read_habits(&games, p.champ, &now), lobby::read_recent(&games, p.champ, &now));
-                            let hits = damage::own(&games, p.champ, &now);
-                            show(0, &|x| { x.hits = Some(hits.clone()); if let Some(r) = &r { x.learn(r, habits.clone(), &now); } });
-                            if !lobby::more(&games, &now) { break; }
-                        }
+                    // Someone who set their profile to private keeps it private here. Their last games aren't asked for.
+                    if !p.me && who.as_ref().is_some_and(|w| w["privacy"] == "PRIVATE") { show(2, &|x| { x.private = true; x.name = called.clone(); }); return; }
+                    show(1, &|x| { (x.rank, x.tier) = rank.clone(); x.points = points; x.name = called.clone(); if on.is_some() { (x.on, x.ranked) = (on, true); } });
+                    // Further back only for someone who plays this now and then. Asking everyone for more at once would take twice as long, and until the client has forgotten
+                    // the first twenty it gives no others. So that comes during the game, where the same facts stay in view, and nobody waits for it.
+                    let mut had = 0;
+                    for (first, count) in [(true, 20), (false, 60)] {
+                        if !first { tokio::time::sleep(Duration::from_millis(MEMORY.load(SeqCst))).await; }
+                        let _one = slow.acquire().await;
+                        // Not when it was turned off meanwhile, or the game is over.
+                        if e.lobby_run.load(SeqCst) != run { return; }
+                        let list = if p.me { e.my_games(&c, &p.puuid, count).await } else { c.get_slow(&history_of(&p.puuid, count)).await };
+                        let mut games = match list.and_then(|mut v| v.pointer_mut("/games/games").map(Value::take)) { Some(Value::Array(g)) => g, _ => vec![] };
+                        games.truncate(count);
+                        if games.len() <= had { if first { show(1, &|_| {}); } break; }
+                        let (habits, r) = (lobby::read_habits(&games, p.champ, &now), lobby::read_recent(&games, p.champ, &now));
+                        let hits = damage::own(&games, p.champ, &now);
+                        show(first as u8, &|x| { x.hits = Some(hits.clone()); if let Some(r) = &r { x.learn(r, habits.clone(), &now); } });
                         // Only from the other team: friends you queue with every day would count again in every game.
-                        if !p.ours { e.learn(&games); }
-                        show(1, &|_| {});
-                    };
-                    tokio::join!(season, recent);
+                        if !p.ours { e.learn(&games[had..]); }
+                        if !lobby::more(&games, &now) { break; }
+                        had = games.len();
+                    }
                 });
             }
         });
@@ -1611,8 +1609,10 @@ async fn signed_in(c: &Lcu) -> Option<(String, String, Option<i64>)> {
     for _ in 0..60 { if let Some(me) = who(c).await { return Some(me); } if !c.alive().await { return None; } tokio::time::sleep(Duration::from_secs(2)).await; }
     None
 }
-/// Twenty games of someone, newest first, starting at number `from`.
-fn history_of(puuid: &str, from: usize) -> String { format!("/lol-match-history/v1/products/lol/{puuid}/matches?begIndex={from}&endIndex={}", from + 19) }
+/// Someone's newest games. Always from the first one on, and never page by page: the client gives its first answer again for every other page, until it forgets it (`MEMORY`).
+fn history_of(puuid: &str, count: usize) -> String { format!("/lol-match-history/v1/products/lol/{puuid}/matches?begIndex=0&endIndex={}", count - 1) }
+/// The client can give more than it was asked for, when an earlier question was for more.
+fn newest(mut v: Value) -> Value { if let Some(Value::Array(g)) = v.pointer_mut("/games/games") { g.truncate(20); } v }
 
 /// League keeps the main screen, so Peel moves to the other one when there is one.
 fn to_second_screen<R: Runtime>(w: &WebviewWindow<R>) {

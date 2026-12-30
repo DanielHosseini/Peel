@@ -23,7 +23,7 @@
     ["relics", "ARAM health relics", "Counts down on the minimap, right where each relic lies, until it’s back. A < in front of the number means your team didn’t see it being taken, so it can be back sooner. Your minimap has to be on the right side."],
     ["inhibs", "Inhibitors", "Counts down on the minimap, right where a destroyed inhibitor stood, until it’s back. Works on Summoner’s Rift and in ARAM, but not in Swiftplay. Your minimap has to be on the right side."],
     ["trinket", "Trinket reminder", "Shows “Ward ready” above your items when your ward or sweeper is back. After ten seconds only its picture stays, until you use it."],
-    ["players", "Loading screen", `Everyone’s win rate and how they usually play, in every mode. On Summoner’s Rift you also see their lane and rank. ${onWindows ? "Space hides it and brings it back. " : ""}In Rift games, other players’ names are sent to a stats site to look them up. Yours isn’t.`],
+    ["players", "Loading screen", `Everyone’s win rate and how they usually play, in every mode. On Summoner’s Rift you also see their lane and rank. ${onWindows ? "Space hides it and brings it back. " : ""}`],
   ];
   const app: Row[] = onWindows ? [
     ["startWithWindows", "Start with Windows", "Peel starts in the tray when your PC does. No window pops up."],

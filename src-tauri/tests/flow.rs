@@ -13,11 +13,13 @@ macro_rules! parts { ($($name:ident => $part:ident),*) => { $(#[test] fn $name()
 parts!(a_lost_connection_keeps_what_you_changed_and_a_dodge_does_not => reconnect, a_refused_page_is_not_your_change => refused, a_slow_client_is_not_your_change => slow, every_rune_page_is_in_leagues_own_menu => menu, few_rune_pages_hold_the_best_one => room, a_rune_page_you_edit_is_yours => edited, a_refusal_is_shown_once => once, a_page_you_pick_while_ours_are_written_stays => grab,
     classic_writes_nothing => classic, an_empty_list_is_asked_for_twice => sets, the_client_knows_the_patch => patch, a_banned_champion_makes_room_for_the_next => bans, flash_starts_on_the_key_you_play_it_on => flash, mayhem_ranks_by_its_own_list => mayhem, the_graphs_join_the_result => after, another_account_is_not_compared_with_the_last => accounts, a_new_level_shows_at_once => level, the_overlay_stays_hidden_for_one_game => hidden, everyone_is_looked_up_in_every_mode => modes, every_mode_gets_its_spells => spells, your_spells_are_never_overwritten => hands, a_click_takes_the_champion => take,
     boots_make_room_for_another_item => shoes, the_build_you_pick_goes_on_top => way, the_matchup_picks_the_build => matchup, shop_pages_stand_above_those_of_others => shelf, a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away, a_click_puts_our_spells_in_anyway => press, the_numbers_are_those_of_your_lane => numbers, a_rune_page_picked_before_the_champion_is_yours => early, runes_chosen_before_the_queue_stay => swift, a_slow_list_of_spells_is_asked_for_again => late_list);
-parts!(camp_timers_change_nothing_else => timers);
+parts!(camp_timers_change_nothing_else => timers, all_your_older_games_are_read => older, twenty_games_can_be_all_there_are => twenty);
 // Only Windows asks League for its window mode. On a Mac the overlay lies over the game in every one.
 #[cfg(windows)]
 parts!(borderless_changes_nothing_else => borderless);
 
+/// A question, though League wants it as a POST.
+const SCOUT: &str = "/lol-champion-mastery/v1/scouting";
 const USUAL: [i64; 9] = [8351, 8306, 8345, 8347, 8234, 8275, 5007, 5001, 5001];
 const LANE: [i64; 9] = [8439, 8463, 8473, 8242, 8345, 8347, 5007, 5001, 5001];
 
@@ -27,7 +29,7 @@ const LEONA: [i64; 9] = [8439, 8446, 8429, 8451, 8345, 8347, 5007, 5001, 5001];
 /// The pretend client. You are Blitzcrank (53), a support.
 struct World { /** League takes this many milliseconds for these */ slow: Vec<(&'static str, u64)>, /** in the running game, which only answers from level 1 */ level: i64, /** what you have bought there */ bag: Vec<i64>, phase: &'static str, id: i64, queue: i64, champ: i64, /** selected, but not locked in */ hover: i64, /** the champions League lets you play. Without any it doesn't say */ owned: Vec<i64>, foe: i64, /** your lane, as League says it */ role: &'static str, spells: [i64; 2], /** you click these right before Peel writes, and its event comes later */ quick: Option<[i64; 2]>, /** which ones there are in each mode */ offer: Value, /** this many questions about the mode go unanswered */ deaf: u8, /** everything was chosen before the queue */ skip: bool, pages: Vec<Value>, current: i64, sets: Value, version: Value, writes: Vec<String>,
     /// Refuse rune pages, or only those with a name longer than this. How many you can have, your own among them. Keep showing the old page for this long after a new one. Hand out this many empty lists of item sets first.
-    refuse: bool, longest: usize, places: usize, /** you pick your own page the moment this many of ours are there */ grab: usize, /** how often you were without a rune page */ bare: usize, lag: Duration, before: (i64, Instant), /** show your own page again for this long, after the new one was seen */ relapse: Duration, seen: Option<Instant>, blank: u8, /** you still have to ban */ banning: bool, banned: Vec<i64>, bench: Vec<i64>, /** ARAM: the champions on your cards */ cards: Vec<i64>, /** how far champion select is, as League calls it */ timer: &'static str, /** a teammate takes this one from the bench right before you do */ quicker: i64, /** League answers, but does nothing */ asleep: bool, kind: &'static str, /** your last games */ games: Value, /** everyone else's, and which of them were asked for */ theirs: Vec<Value>, asked: Vec<String>, /** League's own settings, and whether it takes new ones */ settings: Value, stubborn: bool, /** the game that just ended, and its timeline, which League can have later */ ended: Value, line: Value, /** your number, empty while nobody is signed in */ me: &'static str }
+    refuse: bool, longest: usize, places: usize, /** you pick your own page the moment this many of ours are there */ grab: usize, /** how often you were without a rune page */ bare: usize, lag: Duration, before: (i64, Instant), /** show your own page again for this long, after the new one was seen */ relapse: Duration, seen: Option<Instant>, blank: u8, /** you still have to ban */ banning: bool, banned: Vec<i64>, bench: Vec<i64>, /** ARAM: the champions on your cards */ cards: Vec<i64>, /** how far champion select is, as League calls it */ timer: &'static str, /** a teammate takes this one from the bench right before you do */ quicker: i64, /** League answers, but does nothing */ asleep: bool, kind: &'static str, /** your last games */ games: Value, /** everyone else's, and which of them were asked for */ theirs: Vec<Value>, /** the first answer about each, and for how long League gives it again */ told: std::collections::HashMap<String, (Instant, Value)>, memory: Duration, asked: Vec<String>, /** League's own settings, and whether it takes new ones */ settings: Value, stubborn: bool, /** the game that just ended, and its timeline, which League can have later */ ended: Value, line: Value, /** your number, empty while nobody is signed in */ me: &'static str }
 impl World {
     fn draft(&self) -> Value {
         json!({ "gameId": self.id, "skipChampionSelect": self.skip, "localPlayerCellId": 4, "benchEnabled": !self.bench.is_empty(), "benchChampions": self.bench.iter().map(|c| json!({ "championId": c })).collect::<Vec<_>>(), "timer": { "adjustedTimeLeftInPhase": 25000, "phase": self.timer }, "bans": { "myTeamBans": self.banned, "theirTeamBans": [] },
@@ -36,7 +38,7 @@ impl World {
     }
     fn answer(&mut self, how: &str, path: &str, body: Value) -> Option<Value> {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        if how != "GET" { self.writes.push(format!("{how} {path}")); }
+        if how != "GET" && path != SCOUT { self.writes.push(format!("{how} {path}")); }
         // The client names a position in every mode. You queued with the last one.
         let half = if self.kind == "CHERRY" { 9 } else { 5 };
         let team = |n: i64| (n * half..(n + 1) * half).map(|i| json!({ "puuid": format!("p{i}"), "championId": if i == 4 { 53 } else { 200 + i }, "selectedPosition": (["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"][i as usize % 5]), "teamParticipantId": if i == 4 || i == 17 { 40 } else { i } })).collect::<Vec<_>>();
@@ -56,13 +58,19 @@ impl World {
             // Your other account, while you are signed in to the second one.
             ("GET", "/lol-summoner/v2/summoners/puuid/p4") if self.me == "p5" => json!({ "profileIconId": 588 }),
             ("GET", "/lol-patch/v1/game-version") if !self.version.is_null() => self.version.clone(),
-            ("GET", p) if p == format!("/lol-match-history/v1/products/lol/{}/matches", self.me) && !self.games.is_null() => self.games.clone(),
-            ("GET", p) if p.starts_with("/lol-match-history/v1/products/lol/p") && !self.theirs.is_empty() => {
-                let from: usize = query.split_once("begIndex=")?.1.split('&').next()?.parse().ok()?;
-                self.asked.push(format!("{} {from}", p.split('/').nth(5)?));
+            ("GET", p) if p.starts_with("/lol-match-history/v1/products/lol/p") => {
+                let (who, count) = (p.split('/').nth(5)?, query.strip_prefix("begIndex=0&endIndex=")?.parse::<usize>().ok()? + 1);
+                self.asked.push(format!("{who} {count}"));
                 // An answer of another shape must not keep anyone waiting.
-                if self.kind == "CHERRY" && p.contains("/p6/") { json!({ "games": [] }) } else { json!({ "games": { "games": self.theirs.iter().skip(from).take(20).collect::<Vec<_>>() } }) }
+                if self.kind == "CHERRY" && who == "p6" { return Some(json!({ "games": [] })); }
+                // As League does it: whoever asks first decides how many there are, until it has forgotten that.
+                if let Some((_, old)) = self.told.get(who).filter(|t| t.0.elapsed() < self.memory) { return Some(old.clone()); }
+                let all = if who == self.me && !self.games.is_null() { self.games["games"]["games"].as_array()? } else if self.theirs.is_empty() { return None } else { &self.theirs };
+                let v = json!({ "games": { "games": all.iter().take(count).collect::<Vec<_>>() } });
+                self.told.insert(who.into(), (Instant::now(), v.clone()));
+                v
             }
+            ("POST", SCOUT) => { self.asked.push(format!("{} ranked", body[0].as_str()?)); json!([{ "puuid": body[0], "topSeasonChampions": [{ "championId": 205, "winCount": 31, "gameCount": 50 }, { "championId": 53, "winCount": 8, "gameCount": 10 }, { "championId": 201, "winCount": 0, "gameCount": 0 }] }]) }
             ("GET", p) if p.starts_with("/lol-champion-mastery/v1/") => json!([{ "championId": 205, "championPoints": 412_000 }]),
             ("GET", p) if p.starts_with("/lol-match-history/v1/games/") && !self.ended.is_null() => self.ended.clone(),
             ("GET", p) if p.starts_with("/lol-match-history/v1/game-timelines/") && !self.line.is_null() => self.line.clone(),
@@ -121,7 +129,7 @@ impl Client {
         unsafe { std::env::set_var("PEEL_LOCKFILE", lock); std::env::set_var("PEEL_LIVE", format!("http://127.0.0.1:{port}")); }
         let own = json!({ "id": 1, "name": "Mine", "selectedPerkIds": [8005, 9111, 9104, 8014, 8304, 8345, 5005, 5008, 5001] });
         let c = Arc::new(Self { wire: broadcast::channel(64).0, world: Mutex::new(World { slow: vec![], level: 0, bag: vec![], phase: "None", id: 70, queue: 420, champ: 0, hover: 0, foe: 0, role: "utility", spells: [4, 3], quick: None, offer: Value::Null, deaf: 0, skip: false, pages: vec![own], current: 1, sets: json!({ "itemSets": [{ "title": "My own" }] }), version: Value::Null, writes: vec![],
-            owned: vec![], refuse: false, longest: 30, places: 9, grab: 0, bare: 0, lag: Duration::ZERO, before: (1, Instant::now()), relapse: Duration::ZERO, seen: None, blank: 0, banning: false, banned: vec![], bench: vec![], cards: vec![], timer: "BAN_PICK", quicker: 0, asleep: false, kind: "CLASSIC", games: Value::Null, theirs: vec![], asked: vec![], settings: json!({ "General": { "WindowMode": 0, "Width": 3840 }, "HUD": { "MinimapScale": 1.5 } }), stubborn: false, ended: Value::Null, line: Value::Null, me: "p4" }) });
+            owned: vec![], refuse: false, longest: 30, places: 9, grab: 0, bare: 0, lag: Duration::ZERO, before: (1, Instant::now()), relapse: Duration::ZERO, seen: None, blank: 0, banning: false, banned: vec![], bench: vec![], cards: vec![], timer: "BAN_PICK", quicker: 0, asleep: false, kind: "CLASSIC", games: Value::Null, theirs: vec![], told: Default::default(), memory: Duration::ZERO, asked: vec![], settings: json!({ "General": { "WindowMode": 0, "Width": 3840 }, "HUD": { "MinimapScale": 1.5 } }), stubborn: false, ended: Value::Null, line: Value::Null, me: "p4" }) });
         let me = c.clone();
         tokio::spawn(async move { while let Ok((s, _)) = l.accept().await { tokio::spawn(me.clone().serve(s)); } });
         c
@@ -719,7 +727,9 @@ async fn classic() {
 async fn modes() {
     let c = Client::open().await;
     let game = |id: i64, queue: i64, mode: &str| json!({ "gameId": id, "queueId": queue, "gameMode": mode, "gameDuration": 1200, "participants": [{ "championId": 205, "stats": { "win": id % 2 == 0, "subteamPlacement": 1 + id % 6, "deaths": 5, "totalDamageDealtToChampions": 20_000, "magicDamageDealtToChampions": 19_000, "physicalDamageDealtToChampions": 1_000, "totalDamageTaken": 20_000 } }] });
-    // Every seventh of their games is Mayhem: three in the first twenty, and six in forty. None is Arena until number 41.
+    // Every seventh of their games is Mayhem: two in the first twenty, and eight in sixty. None is Arena until number 41.
+    peel_lib::engine::MEMORY.store(1500, std::sync::atomic::Ordering::SeqCst);
+    c.now(|w| w.memory = Duration::from_millis(1200));
     c.now(|w| { w.theirs = (1..=60).map(|i| if i % 7 == 0 { game(i, 2400, "KIWI") } else if i > 40 { game(i, 1750, "CHERRY") } else { game(i, 420, "CLASSIC") }).collect(); (w.queue, w.kind) = (2400, "KIWI"); });
     let (_app, e) = engine(&c).await;
     let play = |phase: &'static str| c.now(|w| { w.phase = phase; w.id += 1; w.asked.clear(); });
@@ -728,11 +738,16 @@ async fn modes() {
     until(&e, &c, "everyone in Mayhem", |s, _| s.mode == "mayhem" && ready(s, 10)).await;
     let foe = |e: &Engine<MockRuntime>| e.state.lock().unwrap().lobby.as_ref().unwrap().people.iter().find(|p| p.champ == 205).unwrap().clone();
     let p = foe(&e);
-    assert_eq!((p.role.as_str(), p.recent, p.alike, p.ranked, p.points), ("", Some([2, 5]), true, false, Some(412_000)), "no lanes, and only their Mayhem games: {p:?}");
+    assert_eq!((p.role.as_str(), p.recent, p.alike, p.ranked, p.points), ("", Some([10, 20]), false, false, Some(412_000)), "no lanes, and all modes together as long as there are only two: {p:?}");
     { let s = e.state.lock().unwrap(); let t = &s.lobby.as_ref().unwrap().teams; assert!(t.len() == 2 && t[0].ours && !t[1].ours && t.iter().all(|t| !t.tip.is_empty()), "{t:?}"); }
     let learned = store().all::<std::collections::HashMap<i64, peel_lib::damage::Hits>>(peel_lib::damage::KIND);
     assert!(learned.iter().any(|(m, of)| m == "mayhem" && of.keys().eq([&205]) && of[&205].kinds[1] > of[&205].kinds[0]), "their games taught it what this champion does: {learned:?}");
-    c.look(|w| assert!(w.asked.contains(&"p5 20".into()) && !w.asked.iter().any(|a| a.ends_with(" 40")), "a second look for who plays it now and then, no third: {:?}", w.asked));
+    let hits = || { store().all::<std::collections::HashMap<i64, peel_lib::damage::Hits>>(peel_lib::damage::KIND).into_iter().find(|m| m.0 == "mayhem").map_or(0.0, |m| m.1[&205].games) };
+    assert_eq!(hits(), 10.0, "two games of each of the five enemies");
+    c.now(|w| { assert!(!w.asked.iter().any(|a| a.starts_with("p5") && a != "p5 20" || a.ends_with("ranked")), "quick at first, and no ranked records: {:?}", w.asked); w.phase = "InProgress"; });
+    until(&e, &c, "further back during the game", |s, _| s.phase == "game" && s.lobby.as_ref().is_some_and(|l| l.people.iter().filter(|p| !p.me).all(|p| p.recent == Some([4, 8]) && p.alike && p.waiting == 0))).await;
+    c.look(|w| assert!(w.asked.iter().filter(|a| a.starts_with("p5")).eq(["p5 20", "p5 60"]), "one more look, and no third: {:?}", w.asked));
+    until(&e, &c, "what the older ones taught", |_, _| hits() == 40.0).await;
 
     c.now(|w| w.phase = "None");
     until(&e, &c, "no game", |s, _| s.phase == "idle" && s.lobby.is_none()).await;
@@ -743,16 +758,63 @@ async fn modes() {
     let p = foe(&e);
     assert_eq!((p.role.as_str(), p.recent, p.alike), ("", Some([10, 20]), false), "never plays Arena, so every mode counts: {p:?}");
     assert!(p.chips.iter().any(|c| c.text == "Rarely plays Arena"), "{:?}", p.chips);
-    c.look(|w| assert!(w.asked.iter().all(|a| a.ends_with(" 0")), "no looking back for what isn't there: {:?}", w.asked));
+    nap(2000).await;
+    c.look(|w| assert!(w.asked.iter().all(|a| a.ends_with(" 20")), "no looking back for what isn't there: {:?}", w.asked));
 
     c.now(|w| w.phase = "None");
     until(&e, &c, "no game", |s, _| s.phase == "idle" && s.lobby.is_none()).await;
-    c.now(|w| (w.queue, w.kind) = (420, "CLASSIC"));
+    // One after the other, ten of these would take five seconds.
+    c.now(|w| { (w.queue, w.kind) = (420, "CLASSIC"); w.slow = vec![("POST /lol-champion-mastery/v1/scouting", 500)]; });
+    let t = Instant::now();
     play("GameStart");
     until(&e, &c, "everyone on the Rift", |s, _| s.mode == "rift" && ready(s, 10)).await;
+    assert!(t.elapsed() < Duration::from_secs(3), "everyone is looked up at once: {:?}", t.elapsed());
+    { let s = e.state.lock().unwrap(); let on = |c: i64| s.lobby.as_ref().unwrap().people.iter().find(|p| p.champ == c).map(|p| (p.on, p.ranked)).unwrap(); assert_eq!([205, 53, 201].map(on), [(Some([31, 50]), true), (Some([8, 10]), true), (None, false)], "ranked records, yours too"); }
     let p = foe(&e);
     assert_eq!((p.role.as_str(), p.recent, p.alike), ("TOP", Some([9, 18]), true), "{p:?}");
     assert_eq!(c.look(|w| w.writes.clone()), Vec::<String>::new());
+}
+
+/// All of your games are read, also when League remembers only the newest twenty at first.
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn older() {
+    let c = Client::open().await;
+    let games = |last: i64| json!({ "games": { "games": (1..=last).rev().map(|i| json!({ "gameId": i, "gameCreation": i, "gameMode": "KIWI", "queueId": 2400, "gameDuration": 600, "participants": [{ "championId": 53, "stats": { "win": true } }] })).collect::<Vec<_>>() } });
+    peel_lib::engine::MEMORY.store(1000, std::sync::atomic::Ordering::SeqCst);
+    // You looked at your profile in League before Peel was open.
+    c.now(|w| { w.games = games(57); w.memory = Duration::from_millis(700); let mut few = games(57); few["games"]["games"].as_array_mut().unwrap().truncate(20); w.told.insert("p4".into(), (Instant::now() + Duration::from_millis(500), few)); });
+    let (_app, e) = engine(&c).await;
+    let mine = |e: &Engine<MockRuntime>| e.book.read().unwrap().all.get("p4").map_or((0, false), |m| (m.games.len(), m.whole));
+    until(&e, &c, "the newest twenty", |_, _| mine(&e) == (20, false)).await;
+    until(&e, &c, "all of them, once League has forgotten the twenty", |_, _| mine(&e) == (57, true)).await;
+    assert_eq!((e.book.read().unwrap().all["p4"].games.len(), store().book(99).all["p4"].games.len(), store().book(99).all["p4"].whole), (57, 57, true));
+    // After a game there is one more, and nothing older is asked for again.
+    let again = |last: i64| c.now(|w| { w.games = games(last); w.told.clear(); w.asked.clear(); w.phase = "Matchmaking"; });
+    again(58);
+    until(&e, &c, "one more", |_, _| mine(&e) == (58, true)).await;
+    nap(1500).await;
+    c.look(|w| assert!(w.asked == ["p4 20"], "{:?}", w.asked));
+    // Thirty games without Peel: the newest twenty don't reach the others, so all are asked for.
+    c.now(|w| w.phase = "None");
+    until(&e, &c, "idle", |s, _| s.phase == "idle").await;
+    again(88);
+    until(&e, &c, "not yet", |_, _| mine(&e) == (78, false)).await;
+    until(&e, &c, "no hole", |_, _| mine(&e) == (88, true)).await;
+    assert!(e.book.read().unwrap().all["p4"].games.windows(2).all(|g| g[0].id == g[1].id + 1));
+    c.look(|w| assert!(w.asked == ["p4 20", "p4 200"], "{:?}", w.asked));
+}
+
+/// Someone with exactly twenty games has no others, and isn't kept waiting for them forever.
+#[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn twenty() {
+    let c = Client::open().await;
+    peel_lib::engine::MEMORY.store(300, std::sync::atomic::Ordering::SeqCst);
+    c.now(|w| w.games = json!({ "games": { "games": (1..=20).rev().map(|i| json!({ "gameId": i, "gameCreation": i, "gameMode": "KIWI", "queueId": 2400, "gameDuration": 600, "participants": [{ "championId": 53, "stats": { "win": true } }] })).collect::<Vec<_>>() } }));
+    let (_app, e) = engine(&c).await;
+    until(&e, &c, "read to the end", |_, _| e.book.read().unwrap().all.get("p4").is_some_and(|m| m.games.len() == 20 && m.whole)).await;
+    let asked = c.look(|w| w.asked.len());
+    nap(1000).await;
+    assert_eq!(c.look(|w| w.asked.len()), asked, "and not asked for again");
 }
 
 #[tokio::test(flavor = "multi_thread")] #[ignore]

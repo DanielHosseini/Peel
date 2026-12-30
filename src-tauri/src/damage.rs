@@ -104,7 +104,7 @@ pub fn sides(people: &[Person], now: &Now, champs: &HashMap<i64, Champ>, known: 
             (true, true, _) => "Expect them to buy armor.", (true, _, true) => "Expect them to buy magic resist.", (true, ..) => "They can’t stop you with just one resist.",
         };
         // Three lookups to go means that the rank is still on its way.
-        let (rank, ranked) = if team.iter().any(|p| p.waiting >= 3) { Default::default() } else { Some(lobby::average(team.iter().map(|p| p.rank.as_str()))).filter(|r| r.1 > 0).unwrap_or(("Unranked".into(), 0)) };
+        let (rank, ranked) = if team.iter().any(|p| p.waiting >= 2) { Default::default() } else { Some(lobby::average(team.iter().map(|p| p.rank.as_str()))).filter(|r| r.1 > 0).unwrap_or(("Unranked".into(), 0)) };
         Some(Side { ours, kinds, damage: (5.5 + (all / team.len() as f64 - 1.0) / STEP).round().clamp(1.0, 10.0) as i64, tip, rank, ranked, of: team.len() as i64 })
     }).collect()
 }

@@ -66,14 +66,14 @@ impl Me {
         self.games.truncate(KEEP);
         more
     }
-    /// One page of the client's list, which starts at game number `from`. True when there is nothing more to read.
-    /// `before` is the first game of the previous page, `known` whether everything had been read before this round.
-    pub fn take(&mut self, page: Vec<Past>, from: usize, before: i64, known: bool) -> bool {
-        // Past the end the client gives nothing, or the same page again.
-        let end = page.is_empty() || page[0].id == before;
-        let new = self.add(page);
-        // Only whole again once the pages meet, or a round that was cut short would leave a hole.
-        self.whole = end || from + 20 >= ASK || known && !new;
+    /// The newest games of the client's list. True when no older ones are missing any more. `known` says that everything before had been read.
+    pub fn take(&mut self, page: Vec<Past>, known: bool) -> bool {
+        // Exactly twenty is what the client remembers when that is all it was asked for before. Any other number is all it has.
+        let all = page.len() != 20;
+        // They have to meet the ones from before, or there would be a hole in between.
+        let meet = known && page.iter().any(|g| self.games.iter().any(|o| o.id == g.id));
+        self.add(page);
+        self.whole = all || meet;
         self.whole
     }
 }

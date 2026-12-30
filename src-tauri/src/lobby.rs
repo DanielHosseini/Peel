@@ -19,8 +19,8 @@ impl Now {
     }
     /// Lanes, ranks and vision belong to Summoner's Rift.
     pub fn rift(&self) -> bool { matches!(self.mode.as_str(), "rift" | "classic") }
-    /// The stats service has ranked records only. They say nothing about another mode, so there no player's name is sent at all.
-    pub fn sends_names(&self) -> bool { self.mode == "rift" }
+    /// The client's records on a champion are from ranked games only. They say nothing about another mode, so there nobody's is asked for.
+    pub fn ranked(&self) -> bool { self.mode == "rift" }
     /// What players call it, for the modes that someone can be new to.
     fn name(&self) -> &str { match self.mode.as_str() { "aram" | "mayhem" => "ARAM", "arena" => "Arena", _ => "" } }
     /// An earlier game that says how good someone is at this. ARAM and Mayhem count together.
@@ -194,10 +194,10 @@ pub fn read_habits(games: &[Value], champ: i64, now: &Now) -> Option<Habits> {
         style: (same.len() >= 5).then(|| Style { damage: add("totalDamageDealtToChampions"), taken: add("totalDamageTaken"), deaths: add("deaths") * 10.0, vision: add("visionScore") }) })
 }
 
-/// This season's ranked record on one champion, from OP.GG's list of someone's ten most played.
+/// The ranked record on one champion, from the client's list of someone's five most played. Someone with fewer has others in it, without any games.
 pub fn read_season(v: &Value, champ: i64) -> Option<Record> {
-    let c = v["data"]["summoner"]["most_champions"]["champion_stats"].as_array()?.iter().find(|c| c["id"].as_i64() == Some(champ))?;
-    Some([c["win"].as_i64()?, c["play"].as_i64()?])
+    let c = v[0]["topSeasonChampions"].as_array()?.iter().find(|c| c["championId"].as_i64() == Some(champ))?;
+    Some([c["winCount"].as_i64()?, c["gameCount"].as_i64()?]).filter(|r| r[1] > 0)
 }
 
 fn rate(r: Record) -> f64 { r[0] as f64 / r[1].max(1) as f64 }
