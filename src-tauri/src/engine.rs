@@ -11,10 +11,10 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings { pub auto_runes: bool, pub pop_up: bool, pub augments: bool, pub players: bool, pub second_screen: bool, pub item_sets: bool, pub bench: bool, pub spells: bool, /** marks the best champion in League's own window, in ARAM */ pub best_pick: bool,
     /// Flash on the left or right key: auto, left or right
-    pub flash: String, /** draw over the game at all, and which parts */ pub overlay: bool, pub objectives: bool, pub relics: bool, pub trinket: bool, pub items: bool, pub skill: bool, pub details: bool, /** hides and shows the whole overlay */ pub shortcut: String,
+    pub flash: String, /** draw over the game at all, and which parts */ pub overlay: bool, pub objectives: bool, pub relics: bool, pub inhibs: bool, pub trinket: bool, pub items: bool, pub skill: bool, pub details: bool, /** hides and shows the whole overlay */ pub shortcut: String,
     /// The X button hides the window and Peel keeps running. Off means it quits.
     pub close_to_tray: bool, /** kept by Windows, see `startup` */ pub start_with_windows: bool, /** still has to explain why Borderless is better */ pub window_tip: bool, /** gets newer versions by itself */ pub updates: bool }
-impl Default for Settings { fn default() -> Self { Self { auto_runes: true, pop_up: true, augments: true, players: true, second_screen: true, item_sets: true, bench: true, spells: true, best_pick: true, flash: "auto".into(), overlay: true, objectives: true, relics: true, trinket: true, items: true, skill: true, details: true, shortcut: "Ctrl+Shift+X".into(), close_to_tray: true, start_with_windows: false, window_tip: true, updates: true } } }
+impl Default for Settings { fn default() -> Self { Self { auto_runes: true, pop_up: true, augments: true, players: true, second_screen: true, item_sets: true, bench: true, spells: true, best_pick: true, flash: "auto".into(), overlay: true, objectives: true, relics: true, inhibs: true, trinket: true, items: true, skill: true, details: true, shortcut: "Ctrl+Shift+X".into(), close_to_tray: true, start_with_windows: false, window_tip: true, updates: true } } }
 impl Settings {
     pub fn load() -> Self { store().get(SETTINGS, "").unwrap_or_default() }
     /// These settings with only the given ones changed. None when that makes no sense.
@@ -41,7 +41,7 @@ pub struct Select {
     pub step: String, pub ends_at: i64, pub role: String, pub champ: i64,
     pub picks: Vec<Pick>, /** for your lane */ pub bans: Vec<Ban>, /** against the other lanes */ pub team_bans: Vec<Ban>, pub runes: Vec<RuneChoice>, pub rune: usize,
     /// saving, saved, off, yours, nothing, or a sentence when there is more to say
-    pub rune_state: String,
+    pub rune_state: String, /** League uses the page at `rune`, or does in a moment. Without it that one is only the best one, and must not look as if it were in use */ pub rune_on: bool,
     /// The ways to build your champion, the one on top of League's shop, and why it is that one. Without a reason it was your choice.
     pub ways: Vec<Way>, pub way: usize, pub way_why: String,
     /// They are pages in League's shop: empty, saved, or a sentence saying what went wrong.
@@ -94,7 +94,7 @@ pub struct OfferTip { pub x: f64, pub y: f64, pub best: bool, /** every card was
 #[serde(rename_all = "camelCase")]
 pub struct Game {
     pub allies: Vec<Row>, pub enemies: Vec<Row>, pub threat: Option<Threat>, pub buys: Vec<Buy>, /** a point to spend now */ pub skill: Option<char>, /** where the next point goes */ pub next: Option<char>, /** how you are doing against your opponent, who is 0 when that is the average enemy */ pub bench: Vec<report::Bench>, pub rival: i64, /** your lead in item gold so far, every 15 seconds */ pub trend: Vec<i64>, /** seconds until all that starts */ pub bench_in: i64, /** about to appear on the map */ pub spawns: Vec<advise::Spawn>, pub combos: Vec<Combo>,
-    pub dead: bool, /** health relics that are away, on the minimap */ pub relics: Vec<hud::Relic>, /** where your trinket is, while it can be used: middle and size */ pub trinket: Option<[f64; 3]>, /** which trinket you have */ pub ward: i64, pub offers: Vec<OfferTip>,
+    pub dead: bool, /** health relics that are away, on the minimap */ pub relics: Vec<hud::Relic>, /** inhibitors that are down, there too */ pub inhibs: Vec<hud::Relic>, /** where your trinket is, while it can be used: middle and size */ pub trinket: Option<[f64; 3]>, /** which trinket you have */ pub ward: i64, pub offers: Vec<OfferTip>,
 }
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +108,8 @@ pub struct State {
     pub no_stats: bool,
     /// League has the screen to itself, so nothing can be drawn over it. None until something has told us.
     pub fullscreen: Option<bool>,
+    /// League's own timers for every camp on the minimap. None while League hasn't said.
+    pub camp_timers: Option<bool>,
     /// You hid the whole overlay with the shortcut. It comes back when you press that again, and when champion select or the game is over.
     pub hidden: bool, /** you hid the loading screen cards with Space, which says nothing about the game after it */ pub away: bool,
 }
@@ -151,7 +153,7 @@ pub struct Engine<R: Runtime = Wry> {
     /// What the League client last said, as the running game can outlive it by a moment.
     told: Mutex<String>,
     /// When the game's own clock stood at zero.
-    began: Mutex<Option<Instant>>, /** when the shortcut was last pressed */ pressed: Mutex<Option<Instant>>,
+    began: Mutex<Option<Instant>>, /** inhibitors that are down, and when they fell */ fell: Mutex<Vec<(usize, f64)>>, /** when the shortcut was last pressed */ pressed: Mutex<Option<Instant>>,
     composing: tokio::sync::Mutex<()>,
     /// Goes up with every game, so lookups for an old one stop.
     lobby_run: AtomicU64, shop_run: AtomicU64, /** goes up with every note about your spells, so an old one doesn't take a new one away */ note_run: AtomicU64,
@@ -198,7 +200,7 @@ impl<R: Runtime> Engine<R> {
         let state = State { phase: "offline".into(), mode: "other".into(), ..Default::default() };
         let stats = Opgg::new(&s.version);
         Arc::new(Self {
-            app, now: RwLock::new(Arc::new(s)), look: Default::default(), stats, state: Mutex::new(state), screen: Default::default(), settings: RwLock::new(Settings::load()), client: RwLock::new(None), queue: Mutex::new(0), began: Default::default(), pressed: Default::default(), kind: Default::default(), offered: Default::default(),
+            app, now: RwLock::new(Arc::new(s)), look: Default::default(), stats, state: Mutex::new(state), screen: Default::default(), settings: RwLock::new(Settings::load()), client: RwLock::new(None), queue: Mutex::new(0), began: Default::default(), fell: Default::default(), pressed: Default::default(), kind: Default::default(), offered: Default::default(),
             history: Default::default(), game_id: Default::default(), last_game: Default::default(), drafting: Default::default(), cards: Default::default(), pause: Default::default(), pause_run: Default::default(), pickable: Default::default(), draft: Default::default(), chosen: Default::default(), built: Default::default(), put: Default::default(),
             suggested: Default::default(), start: Default::default(), yours: Default::default(), saving: Default::default(), told: Default::default(), shop: Default::default(), spells: Default::default(), icons: Default::default(), composing: Default::default(), lobby_run: Default::default(), shop_run: Default::default(), note_run: Default::default(), book: RwLock::new(Book::load()), hits: RwLock::new(store().all(damage::KIND).into_iter().collect()), reading: Default::default(), studying: Default::default(),
         })
@@ -270,7 +272,7 @@ impl<R: Runtime> Engine<R> {
     /// macOS can ask again whether Peel may see the screen. It should do that now and not in a game.
     fn glance(&self) {
         #[cfg(target_os = "macos")]
-        if { let s = self.settings.read().unwrap(); s.augments || s.overlay && (s.relics || s.trinket) } { crate::mac::glance(); }
+        if { let s = self.settings.read().unwrap(); s.augments || s.overlay && (s.relics || s.inhibs || s.trinket) } { crate::mac::glance(); }
     }
 
     // ---- New patches ----
@@ -345,41 +347,59 @@ impl<R: Runtime> Engine<R> {
                 self.learn_patch(&c);
                 self.learn_about_me(&c);
                 self.read_games(&c);
-                tokio::select! { _ = self.follow(&c) => {}, _ = self.watch_mode(&c) => {} }
+                tokio::select! { _ = self.follow(&c) => {}, _ = self.watch_options(&c) => {} }
                 *self.client.write().unwrap() = None;
             } }
             self.told.lock().unwrap().clear();
             *self.draft.lock().unwrap() = None;
             // League can close its client while the game loads, and the players on the loading screen are already known.
             let loading = vision::game_open();
+            self.update(|s| s.camp_timers = None);
             self.update(|s| if s.game.is_none() && !(loading && s.lobby.is_some()) { s.phase = "offline".into(); s.select = None; s.lobby = None; s.show_all(); });
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
 
-    /// Asks which window mode League is set to for as long as the client is followed, so a change shows up here by itself. During a game `watch_screen` sees it.
-    async fn watch_mode(&self, c: &Lcu) {
-        // On a Mac the overlay lies over the game in every window mode.
-        if !cfg!(windows) { return std::future::pending().await; }
+    /// Asks for League's window mode and camp timers for as long as the client is followed, so a change shows up here by itself. During a game `watch_screen` sees the window mode.
+    async fn watch_options(&self, c: &Lcu) {
         loop {
-            let busy = matches!(self.told.lock().unwrap().as_str(), "select" | "loading" | "game");
-            if !busy || self.screen.lock().unwrap().full.is_none() {
-                if let Some(m) = c.get("/lol-game-settings/v1/game-settings").await.and_then(|v| Lcu::window_mode(&v)) {
-                    let full = { let mut s = self.screen.lock().unwrap(); s.hear(m == 0); s.full };
-                    self.update(|s| s.fullscreen = full);
+            let busy = matches!(self.told.lock().unwrap().as_str(), "loading" | "game");
+            if !busy || self.state.lock().unwrap().camp_timers.is_none() || (cfg!(windows) && self.screen.lock().unwrap().full.is_none()) {
+                if let Some(v) = c.get(lcu::GAME_SETTINGS).await {
+                    self.update(|s| s.camp_timers = Lcu::camp_timers(&v));
+                    // On a Mac the overlay lies over the game in every window mode.
+                    if let Some(m) = Lcu::window_mode(&v).filter(|_| cfg!(windows)) {
+                        let full = { let mut s = self.screen.lock().unwrap(); s.hear(m == 0); s.full };
+                        self.update(|s| s.fullscreen = full);
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     }
 
-    /// The button in the guide. A running game writes its own settings when it ends, and would undo this.
+    /// A running game writes its own settings when it ends, and would undo a change made here. The client has other names for a replay or a game you only watch, so the game itself is looked for too, unless a pretend one is used.
+    fn no_game(&self, tab: &str) -> Result<(), String> {
+        let open = matches!(self.told.lock().unwrap().as_str(), "loading" | "game") || (std::env::var_os("PEEL_LIVE").is_none() && vision::game_open());
+        if open { Err(format!("A game is already open, so change it there under {tab}.")) } else { Ok(()) }
+    }
+
+    /// The button in the guide.
     pub async fn go_borderless(&self) -> Result<(), String> {
-        if matches!(self.told.lock().unwrap().as_str(), "loading" | "game") { return Err("Your game is already open, so change it there under Video.".into()); }
+        self.no_game("Video")?;
         let c = self.client.read().unwrap().clone().ok_or("Open League first, then try again.")?;
-        c.go_borderless().await?;
+        c.go_borderless(|| self.no_game("Video")).await?;
         let full = { let mut s = self.screen.lock().unwrap(); s.restart(); s.hear(false); s.full };
         self.update(|s| s.fullscreen = full);
+        Ok(())
+    }
+
+    /// The switch for League's own camp timers, in Settings.
+    pub async fn set_camp_timers(&self, on: bool) -> Result<(), String> {
+        self.no_game("Interface")?;
+        let c = self.client.read().unwrap().clone().ok_or("Open League first, then try again.")?;
+        c.set_camp_timers(on, || self.no_game("Interface")).await?;
+        self.update(|s| s.camp_timers = Some(on));
         Ok(())
     }
 
@@ -394,7 +414,7 @@ impl<R: Runtime> Engine<R> {
     fn learn_about_me(self: &Arc<Self>, c: &Lcu) {
         let (e, c) = (self.clone(), c.clone());
         tauri::async_runtime::spawn(async move {
-            if let Some(id) = signed_in(&c).await {
+            if let Some((id, ..)) = signed_in(&c).await {
                 // Another account plays in its own way, so nothing of the last one may be left.
                 { let mut h = e.history.write().unwrap(); if h.0 != id { *h = (id.clone(), Value::Null); } }
                 if let Some(h) = c.get_slow(&history_of(&id, 0)).await { *e.history.write().unwrap() = (id, h); }
@@ -409,14 +429,16 @@ impl<R: Runtime> Engine<R> {
         let (e, c) = (self.clone(), c.clone());
         tauri::async_runtime::spawn(async move {
             let one = e.reading.lock().await;
-            let Some(id) = signed_in(&c).await else { return };
+            let Some((id, name, icon)) = signed_in(&c).await else { return };
             let (rank, points) = (format!("/lol-ranked/v1/ranked-stats/{id}"), "/lol-champion-mastery/v1/local-player/champion-mastery");
             let (rank, points) = tokio::join!(c.get(&rank), c.get(points));
             e.write_book(&id, |m| {
-                let old = (m.rank.clone(), m.points.clone());
+                let old = (m.name.clone(), m.icon, m.rank.clone(), m.points.clone());
+                if !name.is_empty() { m.name = name; }
+                m.icon = icon.or(m.icon);
                 if let Some(r) = &rank { m.rank = lobby::read_rank(r).0; }
                 if let Some(Value::Array(p)) = &points { m.points = p.iter().filter_map(|x| Some((x["championId"].as_i64()?, x["championPoints"].as_i64()?))).collect(); }
-                old != (m.rank.clone(), m.points.clone())
+                old != (m.name.clone(), m.icon, m.rank.clone(), m.points.clone())
             });
             // A draft that started before this was known.
             e.compose().await;
@@ -432,8 +454,19 @@ impl<R: Runtime> Engine<R> {
                 if done { break; }
             }
             drop(one);
+            e.find_icons(&c).await;
             e.study(&c, &id).await;
         });
+    }
+    /// The pictures of accounts that haven't signed in since Peel keeps them. League tells those too.
+    async fn find_icons(&self, c: &Lcu) {
+        let bare: Vec<String> = self.book.read().unwrap().all.iter().filter(|(_, m)| m.icon.is_none()).map(|(id, _)| id.clone()).collect();
+        for id in bare {
+            let Some(icon) = c.get(&format!("/lol-summoner/v2/summoners/puuid/{id}")).await.and_then(|v| v["profileIconId"].as_i64()) else { continue };
+            if let Some(m) = self.book.write().unwrap().all.get_mut(&id) { m.icon = Some(icon); }
+            store().put_icon(&id, icon);
+            let _ = self.app.emit("mine", ());
+        }
     }
     /// The client answers for games slowly and one by one. A draft or a loading screen needs it more.
     /// The client already counts most of the loading screen as the game.
@@ -446,6 +479,8 @@ impl<R: Runtime> Engine<R> {
         let _one = self.studying.lock().await;
         let ids = store().unread(id, mine::ASK);
         if ids.is_empty() { return; }
+        // Taken now, as another account may be signed in before the last game is read.
+        let mut past = self.usual(c, id).await;
         // Who your lane opponent was can only be told with the tier list, and on the very first start that is still on its way.
         self.want(vec![Want::Tiers]);
         for _ in 0..20 { if !self.stats.waiting(&Want::Tiers) { break; } tokio::time::sleep(Duration::from_millis(500)).await; }
@@ -453,19 +488,24 @@ impl<R: Runtime> Engine<R> {
         let (mut seen, mut missed) = (HashMap::new(), 0);
         for g in ids {
             self.till_quiet().await;
-            let r = self.whole(c, g).await.filter(|(game, line)| settled(game, line)).and_then(|(game, line)| self.keep(id, g, &game, &line, &tiers));
+            if past.is_null() { past = self.usual(c, id).await; }
+            let r = self.whole(c, g).await.filter(|(game, line)| settled(game, line)).and_then(|(game, line)| self.keep(id, g, &game, &line, &past, &tiers));
             // A few that League has lost must not stop the rest, but when nothing comes any more it isn't answering.
             if let Some(r) = r { seen.insert(g, r.seen); missed = 0; } else { missed += 1; }
             if missed == 10 { break; }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
-        if !seen.is_empty() { self.write_book(id, |m| { for g in &mut m.games { if let Some(s) = seen.remove(&g.id) { g.seen = Some(s); } } true }); }
+        // It is saved already. This can take minutes, so another account may be signed in by now, and that one stays `last`.
+        if seen.is_empty() { return; }
+        if let Some(m) = self.book.write().unwrap().all.get_mut(id) { for g in &mut m.games { if let Some(s) = seen.remove(&g.id) { g.seen = Some(s); } } }
+        let _ = self.app.emit("mine", ());
     }
-    /// Reads one of your games, and saves it once League has everything about it.
-    fn keep(&self, me: &str, id: i64, game: &Value, line: &Value, tiers: &opgg::Tiers) -> Option<Report> {
-        let r = report::read(game, line, &self.games_of(me), me, tiers)?;
-        if settled(game, line) {
-            let whole = !tiers.is_empty() || report::aram(game);
+    /// Reads one of your games, and saves it once League has everything about it. `past` is what `usual` gave. Without it nothing can be said
+    /// about your usual damage, so the game is read again later, and one that is saved with it stays.
+    fn keep(&self, me: &str, id: i64, game: &Value, line: &Value, past: &Value, tiers: &opgg::Tiers) -> Option<Report> {
+        let r = report::read(game, line, past, me, tiers)?;
+        if settled(game, line) && (!past.is_null() || store().report(me, id).is_none_or(|r| r.0["form"].is_null())) {
+            let whole = !past.is_null() && (!tiers.is_empty() || report::aram(game));
             let new = store().made(me, id) < damage::SINCE;
             store().put_report(me, id, &r, whole);
             if whole && new { self.learn(std::slice::from_ref(game)); }
@@ -483,7 +523,7 @@ impl<R: Runtime> Engine<R> {
         let (game, line) = tokio::join!(c.get_slow(&game), c.get(&line));
         Some((game?, line.unwrap_or(Value::Null)))
     }
-    /// `f` says whether it changed anything. Saved after the lock for writing is gone, so nobody waits for the database.
+    /// Only for the account that is signed in now. `f` says whether it changed anything. Saved after the lock for writing is gone, so nobody waits for the database.
     fn write_book(&self, id: &str, f: impl FnOnce(&mut mine::Me) -> bool) {
         {
             let mut b = self.book.write().unwrap();
@@ -495,18 +535,19 @@ impl<R: Runtime> Engine<R> {
     }
     /// Your last games, but only when they are this account's.
     fn games_of(&self, id: &str) -> Value { let h = self.history.read().unwrap(); if h.0 == id { h.1.clone() } else { Value::Null } }
-    /// One of your games in full, as after a game. Mostly from the database, and only otherwise from League.
-    pub async fn game(&self, id: i64) -> Result<Value, String> {
-        let last = self.book.read().unwrap().last.clone();
-        let kept = store().report(&last, id);
+    /// The last games of any account, for what is usual there. League also knows those of accounts that aren't signed in. Null when it doesn't answer.
+    async fn usual(&self, c: &Lcu, id: &str) -> Value { let h = self.games_of(id); if h.is_null() { c.get_slow(&history_of(id, 0)).await.unwrap_or_default() } else { h } }
+    /// One of an account's games in full, as after a game. Mostly from the database, and only otherwise from League, which also knows the games of accounts that aren't signed in.
+    pub async fn game(&self, me: &str, id: i64) -> Result<Value, String> {
+        let kept = store().report(me, id);
         if let Some((r, true)) = kept { return Ok(r); }
         let c = self.client.read().unwrap().clone();
-        let Some(c) = c else { return kept.map(|k| k.0).ok_or("This game isn’t saved yet. Open League once and Peel will keep it.".into()) };
-        let (g, me) = tokio::join!(self.whole(&c, id), my_id(&c));
-        let new = g.zip(me).and_then(|((g, line), me)| {
-            let tiers = self.stats.tiers();
-            serde_json::to_value(self.keep(&me, id, &g, &line, &tiers)?).ok()
-        });
+        let Some(c) = c else {
+            let how = if self.book.read().unwrap().last == me { "Open League once and Peel will keep it." } else { "Sign in to this account in League to keep it." };
+            return kept.map(|k| k.0).ok_or(format!("This game isn’t saved yet. {how}"));
+        };
+        let (new, past) = tokio::join!(self.whole(&c, id), self.usual(&c, me));
+        let new = new.and_then(|(g, line)| serde_json::to_value(self.keep(me, id, &g, &line, &past, &self.stats.tiers())?).ok());
         new.or(kept.map(|k| k.0)).ok_or("League couldn’t find that game. Try again in a moment.".into())
     }
     /// The champion tier list. Asking also fetches it again when it is half a day old.
@@ -850,6 +891,7 @@ impl<R: Runtime> Engine<R> {
             }
             if let Some(mine) = self.chosen.lock().unwrap().get(&champ).filter(|_| mode != "mayhem") { sel.keep(mine.clone()); }
             sel.rune_state = if sel.runes.is_empty() { "nothing".into() } else if *self.yours.lock().unwrap() { "yours".into() } else if self.settings.read().unwrap().auto_runes && !d.skipped { "saving".into() } else { "off".into() };
+            sel.rune_on = sel.rune_state == "saving";
         }
         if let (Some(b), Some(c)) = (st.build(&Want::build(aram, &role, mind)).filter(|_| !quiet), s.champs.get(&mind)) {
             sel.combos = advise::combos(&b.combos);
@@ -875,7 +917,7 @@ impl<R: Runtime> Engine<R> {
                 (sel.spell_state, sel.spell_note) = (o.spell_state.clone(), o.spell_note.clone());
                 // That was about the two from before.
                 if sel.spell_state == "set" && sel.best_spells != o.best_spells { sel.spell_state.clear(); }
-                if o.champ == champ { sel.shop = o.shop.clone(); if sel.page().is_some() && sel.page() == o.page() && sel.rune_state != "yours" { sel.rune_state = o.rune_state.clone(); } }
+                if o.champ == champ { sel.shop = o.shop.clone(); if sel.page().is_some() && sel.page() == o.page() && sel.rune_state != "yours" { (sel.rune_state, sel.rune_on) = (o.rune_state.clone(), o.rune_on); } }
             }
             s.select = Some(sel)
         });
@@ -1058,7 +1100,7 @@ impl<R: Runtime> Engine<R> {
         let _draw = self.composing.lock().await;
         self.chosen.lock().unwrap().insert(champ, runes[i].clone());
         if let Some(l) = &mut *self.put.lock().unwrap() { l.at = i; }
-        self.update(|s| if let Some(x) = s.select.as_mut().filter(|x| x.champ == champ) { x.keep(runes[i].clone()); x.rune_state = said; });
+        self.update(|s| if let Some(x) = s.select.as_mut().filter(|x| x.champ == champ) { x.keep(runes[i].clone()); (x.rune_state, x.rune_on) = (said, true); });
     }
 
     /// Put all rune pages into League and use the selected one. `asked` is true when you clicked a page here. Otherwise it first looks at what you did
@@ -1070,18 +1112,19 @@ impl<R: Runtime> Engine<R> {
         if !asked { self.heed(&c).await; }
         let (phase, Some(sel)) = ({ let s = self.state.lock().unwrap(); (s.phase.clone(), s.select.clone()) }) else { return };
         let Some(page) = sel.page() else { return };
-        let tell = |t: String| self.update(|s| if let Some(x) = &mut s.select { if x.champ == sel.champ && x.page() == Some(page) { x.rune_state = t; } });
+        let tell = |t: String, on: bool| self.update(|s| if let Some(x) = &mut s.select { if x.champ == sel.champ && x.page() == Some(page) { (x.rune_state, x.rune_on) = (t, on); } });
         // Locked in at the last moment, or only the statistics were late.
-        if phase != "select" { if sel.rune_state == "saving" { tell(LATE.into()); } return; }
+        if phase != "select" { if sel.rune_state == "saving" { tell(LATE.into(), false); } return; }
         if !asked {
             // You changed runes in League: that decision stands, also for another champion.
-            if *self.yours.lock().unwrap() { return tell("yours".into()); }
+            if *self.yours.lock().unwrap() { return tell("yours".into(), false); }
             let last = self.put.lock().unwrap().clone();
-            if let Some(l) = last.as_ref().filter(|l| l.fits(&sel)) { return tell(l.said.clone()); }
+            if let Some(l) = last.as_ref().filter(|l| l.fits(&sel)) { return tell(l.said.clone(), true); }
             // A refusal is shown once. Trying again on every change in the draft would not make room for a page.
             // In Swiftplay you chose them before the queue.
             let skipped = self.draft.lock().unwrap().as_ref().is_some_and(|d| d.skipped);
-            if skipped || !self.settings.read().unwrap().auto_runes || last.is_none() && !matches!(sel.rune_state.as_str(), "saving" | "saved" | "off") { return; }
+            if skipped || !self.settings.read().unwrap().auto_runes { return self.still_in_use(&c, &sel).await; }
+            if last.is_none() && !matches!(sel.rune_state.as_str(), "saving" | "saved" | "off") { return; }
         }
         let s = self.s();
         let pages: Vec<_> = sel.runes.iter().map(|r| (format!("{}{}", lcu::OURS, s.runes.get(&r.page.perks[0]).map_or("Runes", |x| &x.name)), r.page.clone())).collect();
@@ -1094,7 +1137,7 @@ impl<R: Runtime> Engine<R> {
             if done.is_ok() || !still() { break; }
         }
         // Nobody can tell whether the game still took it.
-        if self.state.lock().unwrap().phase != "select" { return tell(LATE.into()); }
+        if self.state.lock().unwrap().phase != "select" { return tell(LATE.into(), false); }
         let done = match done { Err(e) => Err(e), Ok(id) => {
             let (n, full) = c.add_runes(&pages, sel.rune, id, still).await;
             Ok(match pages.len() { all if n == all => "saved".into(), all if full => format!("League has room for {n} of these {all}. Pick another one here to swap it in"), all => format!("Set in League, but it refused {} of these {all}", all - n) })
@@ -1102,13 +1145,25 @@ impl<R: Runtime> Engine<R> {
         // Refused: nothing of this list is in use. Ended early: then the list belongs to no champion, and is gone through again if you come back to it.
         *self.put.lock().unwrap() = done.as_ref().ok().map(|said: &String| Put { champ: if still() { sel.champ } else { 0 }, runes: sel.runes.clone(), at: sel.rune, said: said.clone(), when: Instant::now() });
         if done.is_ok() { *self.yours.lock().unwrap() = false; self.own("runes", false); }
-        tell(done.unwrap_or_else(|e| e));
+        let on = done.is_ok();
+        tell(done.unwrap_or_else(|e| e), on);
+    }
+    /// Peel sets no runes by itself here, but League can still use one of these pages, as after your last game on this champion. Then the app marks that one.
+    async fn still_in_use(&self, c: &Lcu, sel: &Select) {
+        let Some(Some(i)) = c.in_use(sel.runes.iter().map(|r| &r.page)).await else { return };
+        // Not in the middle of drawing the draft or of a click, which counts more.
+        let _draw = self.composing.lock().await;
+        let mut marked = false;
+        self.update(|s| if let Some(x) = s.select.as_mut().filter(|x| x.champ == sel.champ && x.rune_state == "off") { x.keep(sel.runes[i].clone()); (x.rune_state, x.rune_on) = ("saved".into(), true); marked = true; });
+        if !marked { return; }
+        self.chosen.lock().unwrap().insert(sel.champ, sel.runes[i].clone());
+        *self.put.lock().unwrap() = Some(Put { champ: sel.champ, runes: sel.runes.clone(), at: i, said: "saved".into(), when: Instant::now() });
     }
     pub async fn choose_rune(&self, i: usize) {
         let mut key = None;
         // Not in the middle of drawing the draft, which would put the old choice back.
         let one = self.composing.lock().await;
-        self.update(|s| if let Some(x) = &mut s.select { if s.phase != "select" { x.rune_state = LATE.into(); } else if let Some(r) = x.runes.get(i) { key = Some((x.champ, r.clone())); x.rune = i; x.rune_state = "saving".into(); } });
+        self.update(|s| if let Some(x) = &mut s.select { if s.phase != "select" { (x.rune_state, x.rune_on) = (LATE.into(), false); } else if let Some(r) = x.runes.get(i) { key = Some((x.champ, r.clone())); x.rune = i; (x.rune_state, x.rune_on) = ("saving".into(), true); } });
         let Some((champ, page)) = key else { return };
         self.chosen.lock().unwrap().insert(champ, page);
         drop(one);
@@ -1321,7 +1376,9 @@ impl<R: Runtime> Engine<R> {
                 trend.step(l.time, me, &theirs.iter().map(|p| p.0).collect::<Vec<_>>());
                 let lead = if bench.is_empty() { vec![] } else { trend.lead(&rivals.iter().map(|p| p.champ).collect::<Vec<_>>()) };
                 // Swiftplay has its own times, which are not known for sure. No reminder is better than a wrong one.
-                let spawns = if set.objectives && mode == "rift" && l.mode != "SWIFTPLAY" && *self.queue.lock().unwrap() != 480 { advise::objectives(l.time, &l.kills) } else { vec![] };
+                let swift = l.mode == "SWIFTPLAY" || *self.queue.lock().unwrap() == 480;
+                *self.fell.lock().unwrap() = if in_aram || mode == "rift" && !swift { l.inhibs.clone() } else { vec![] };
+                let spawns = if set.objectives && mode == "rift" && !swift { advise::objectives(l.time, &l.kills) } else { vec![] };
                 let ward = hud::TRINKETS.into_iter().find(|t| me.items.contains(t)).unwrap_or(0);
                 let combos = advise::combos(&build.combos);
                 let skill = if build.skills.is_empty() { None } else { advise::next_skill(me.champ, std::slice::from_ref(&build.skills), l.skills, l.level) };
@@ -1443,10 +1500,10 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Keeps the overlay over the game, or over League's own window while you choose a champion in ARAM, and reads health relics and your trinket.
+    /// Keeps the overlay over the game, or over League's own window while you choose a champion in ARAM, finds the minimap for the health relics and inhibitors, and reads your trinket.
     fn watch_screen(self: Arc<Self>) {
         let (mut shown, mut placed) = (false, vision::Rect::default());
-        let (mut relics, mut trinket, clock) = (hud::Relics::default(), hud::Trinket::default(), Instant::now());
+        let (mut relics, mut rift, mut trinket, clock) = (hud::Relics::default(), hud::Place::default(), hud::Trinket::default(), Instant::now());
         // Shown on the second screen once per game, so closing it there is respected.
         let mut beside = false;
         // League's own window can be dragged around, and what lies over it has to stay on it.
@@ -1504,28 +1561,31 @@ impl<R: Runtime> Engine<R> {
                 if over != shown { let _ = if over { o.show() } else { o.hide() }; if over { let _ = o.set_always_on_top(true); let _ = o.set_ignore_cursor_events(true); } shown = over; }
             }
             let set = self.settings.read().unwrap().clone();
-            // Only the overlay shows these two, so without it there is nothing to look for.
-            let drawn = over && !full;
-            let (heal, ward) = (drawn && set.relics && matches!(mode.as_str(), "aram" | "mayhem"), if drawn && set.trinket { game.as_ref().map_or(0, |g| g.ward) } else { 0 });
+            // Only the overlay shows these, so without it there is nothing to look for.
+            let (drawn, aram) = (over && !full, matches!(mode.as_str(), "aram" | "mayhem"));
+            let fell = if drawn && set.inhibs { self.fell.lock().unwrap().clone() } else { vec![] };
+            let (heal, ward) = (drawn && set.relics && aram, if drawn && set.trinket { game.as_ref().map_or(0, |g| g.ward) } else { 0 });
             let now = clock.elapsed().as_secs_f64();
             // Each change of the state goes to both windows as a whole, so everything seen in one look goes in together.
-            let tell = |relics: Vec<hud::Relic>, trinket: Option<[f64; 3]>| self.update(|s| if let Some(g) = &mut s.game { g.relics = relics; g.trinket = trinket; });
+            let tell = |relics: Vec<hud::Relic>, inhibs: Vec<hud::Relic>, trinket: Option<[f64; 3]>| self.update(|s| if let Some(g) = &mut s.game { g.relics = relics; g.inhibs = inhibs; g.trinket = trinket; });
             // Another window is in front, so there is nothing to see.
-            if game.is_some() && !show { tell(vec![], None); }
+            if game.is_some() && !show { tell(vec![], vec![], None); }
             let (Some(_), Some((r, true))) = (game, win) else { if self.state.lock().unwrap().game.is_none() { trinket = Default::default(); } continue };
-            let (mut taken, mut ready) = (vec![], None);
+            let (mut taken, mut down, mut ready) = (vec![], vec![], None);
             // Where things are goes to the window as a part of the game's size, rounded so that a trembling pixel changes nothing.
             let part = |v: f64, from: f64, all: i32| ((from + v / all as f64) * 1000.0).round() / 1000.0;
             let began = *self.began.lock().unwrap();
             let screen = vision::sharpness(r);
             let ((near, sizes), sharp) = (vision::closeness(r.h, screen), screen.ceil() as i32);
-            if let (true, Some(t)) = (heal, began) {
-                field = Some((r, sharp, t));
+            if let (true, Some(t)) = (heal || !fell.is_empty(), began) {
+                if heal { field = Some((r, sharp, t)); }
                 // The minimap is in the lower right.
                 let area = vision::Rect { x: r.x + r.w * 62 / 100, y: r.y + r.h * 45 / 100, w: r.w * 38 / 100, h: r.h * 55 / 100 };
                 if let Some(shot) = vision::grab(area, area.w * near) {
-                    taken = relics.step(&shot, (r.h * near) as f64, &sizes, t.elapsed().as_secs_f64());
-                    for x in &mut taken { x.left = x.left.ceil(); (x.x, x.y, x.size) = (part(x.x, 0.62, r.w * near), part(x.y, 0.45, r.h * near), part(x.size, 0.0, r.h * near)); }
+                    let (h, at) = ((r.h * near) as f64, t.elapsed().as_secs_f64());
+                    let map = if aram { let seen = relics.step(&shot, h, &sizes, at); if heal { taken = seen; } relics.place.map } else { rift.step(&shot, h, true, now); rift.map };
+                    down = map.map(|m| hud::inhibs(&m, &fell, at)).unwrap_or_default();
+                    for x in taken.iter_mut().chain(&mut down) { x.left = x.left.ceil(); (x.x, x.y, x.size) = (part(x.x, 0.62, r.w * near), part(x.y, 0.45, r.h * near), part(x.size, 0.0, r.h * near)); }
                 }
             }
             if ward > 0 { if let Some(icon) = self.icon(format!("item/{ward}.png")) {
@@ -1534,15 +1594,21 @@ impl<R: Runtime> Engine<R> {
                     ready = trinket.step(&shot, (r.h * sharp) as f64, &icon, now).map(|(x, y, size)| [part(x, 0.5, r.w * sharp), part(y, 0.84, r.h * sharp), part(size, 0.0, r.h * sharp)]);
                 }
             } }
-            tell(taken, ready);
+            tell(taken, down, ready);
         }
     }
 }
 
-async fn my_id(c: &Lcu) -> Option<String> { c.get("/lol-summoner/v1/current-summoner").await?["puuid"].as_str().map(String::from) }
+async fn my_id(c: &Lcu) -> Option<String> { Some(who(c).await?.0) }
+/// Your id, and your name as "Name#TAG", or nothing when League doesn't say it.
+async fn who(c: &Lcu) -> Option<(String, String, Option<i64>)> {
+    let v = c.get("/lol-summoner/v1/current-summoner").await?;
+    let name = [&v["gameName"], &v["tagLine"]].map(|t| t.as_str().unwrap_or("")).join("#");
+    Some((v["puuid"].as_str()?.into(), if name.starts_with('#') { String::new() } else { name.trim_end_matches('#').into() }, v["profileIconId"].as_i64()))
+}
 /// The client can answer before you are signed in, so this waits for that, at most two minutes.
-async fn signed_in(c: &Lcu) -> Option<String> {
-    for _ in 0..60 { if let Some(id) = my_id(c).await { return Some(id); } if !c.alive().await { return None; } tokio::time::sleep(Duration::from_secs(2)).await; }
+async fn signed_in(c: &Lcu) -> Option<(String, String, Option<i64>)> {
+    for _ in 0..60 { if let Some(me) = who(c).await { return Some(me); } if !c.alive().await { return None; } tokio::time::sleep(Duration::from_secs(2)).await; }
     None
 }
 /// Twenty games of someone, newest first, starting at number `from`.

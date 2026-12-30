@@ -1,7 +1,7 @@
 //! The League client's own local interface. Reads champion select, and writes by itself three things only: your summoner spells,
 //! and rune pages and shop pages whose names start with "Peel: ". Anything you made yourself is never touched.
 //! On Windows the shop pages are files in League's own folder, and they go again when the game is over.
-//! Your champion and the window mode are changed only by your own click.
+//! Your champion, the window mode and the camp timers are changed only by your own click.
 use crate::{opgg::RunePage, store::{SETS, store}};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
@@ -18,6 +18,8 @@ const SILENT: &str = "The League client didn’t answer";
 /// Champion select, as League describes it.
 pub const SESSION: &str = "/lol-champ-select/v1/session";
 const PAGES: &str = "/lol-perks/v1/pages";
+/// What you set in League's own options.
+pub const GAME_SETTINGS: &str = "/lol-game-settings/v1/game-settings";
 pub const PAGE_IN_USE: &str = "/lol-perks/v1/currentpage";
 /// Whether Peel made it, by its name or title.
 fn ours(name: &Value) -> bool { name.as_str().is_some_and(|n| n.starts_with(OURS) || n.starts_with(BEFORE)) }
@@ -203,17 +205,31 @@ impl Lcu {
     pub async fn pickable(&self) -> Option<HashSet<i64>> { serde_json::from_value(self.get("/lol-champ-select/v1/pickable-champion-ids").await?).ok() }
     /// 0 is Fullscreen, 1 Windowed, 2 Borderless.
     pub fn window_mode(settings: &Value) -> Option<i64> { settings["General"]["WindowMode"].as_i64() }
-    /// Only when you ask for it. All settings go back exactly as they came, apart from this one, so none can get lost whichever way League takes them.
-    pub async fn go_borderless(&self) -> Result<(), String> {
-        let path = "/lol-game-settings/v1/game-settings";
-        let mut all = self.get(path).await.ok_or(SILENT)?;
+    /// Whether League counts down every jungle camp on its minimap, its own "Enable All Minimap Timers". Without the camps on the map there is nothing to count down.
+    pub fn camp_timers(settings: &Value) -> Option<bool> { let hud = &settings["HUD"]; Some(hud["MinimapEnableAllTimers"].as_bool()? && hud["ShowNeutralCamps"].as_bool().unwrap_or(true)) }
+    /// All settings go back exactly as they came, apart from what you asked for, so none can get lost whichever way League takes them. False when League kept its own. `free` is asked right before, as a game can open while a slow client still answers.
+    async fn put_settings(&self, all: &Value, what: &str, free: impl Fn() -> Result<(), String>, done: impl Fn(&Value) -> bool) -> Result<bool, String> {
+        free()?;
+        self.send(Method::PATCH, GAME_SETTINGS, all, what).await?;
+        self.send(Method::POST, "/lol-game-settings/v1/save", &json!({}), what).await?;
+        // Believed only once League says so itself.
+        for _ in 0..8 { if self.get(GAME_SETTINGS).await.is_some_and(|v| done(&v)) { return Ok(true); } tokio::time::sleep(Duration::from_millis(200)).await; }
+        Ok(false)
+    }
+    /// Only when you click it.
+    pub async fn set_camp_timers(&self, on: bool, free: impl Fn() -> Result<(), String>) -> Result<(), String> {
+        let mut all = self.get(GAME_SETTINGS).await.ok_or(SILENT)?;
+        match Self::camp_timers(&all) { Some(now) if now == on => return Ok(()), Some(_) => {} None => return Err("League didn’t say how this is set. Change it in a game instead, under Interface.".into()) }
+        all["HUD"]["MinimapEnableAllTimers"] = json!(on);
+        if on && all["HUD"]["ShowNeutralCamps"] == false { all["HUD"]["ShowNeutralCamps"] = json!(true); }
+        if self.put_settings(&all, "minimap timers", free, |v| Self::camp_timers(v) == Some(on)).await? { Ok(()) } else { Err("League kept it as it was. Change it in a game instead, under Interface.".into()) }
+    }
+    /// Only when you ask for it.
+    pub async fn go_borderless(&self, free: impl Fn() -> Result<(), String>) -> Result<(), String> {
+        let mut all = self.get(GAME_SETTINGS).await.ok_or(SILENT)?;
         match Self::window_mode(&all) { Some(0) => {} Some(_) => return Ok(()), None => return Err("League didn’t say which window mode it uses. Change it in a game instead.".into()) }
         all["General"]["WindowMode"] = json!(2);
-        self.send(Method::PATCH, path, &all, "window mode").await?;
-        self.send(Method::POST, "/lol-game-settings/v1/save", &json!({}), "window mode").await?;
-        // Believed only once League says so itself.
-        for _ in 0..8 { if self.get(path).await.is_some_and(|v| Self::window_mode(&v) == Some(2)) { return Ok(()); } tokio::time::sleep(Duration::from_millis(200)).await; }
-        Err("League kept Fullscreen. Change it in a game instead.".into())
+        if self.put_settings(&all, "window mode", free, |v| Self::window_mode(v) == Some(2)).await? { Ok(()) } else { Err("League kept Fullscreen. Change it in a game instead.".into()) }
     }
     /// True when exactly these pages of ours are in the client's list, in this order. None when League did not say.
     pub async fn has_items(&self, sets: &[Value]) -> Option<bool> {

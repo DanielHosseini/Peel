@@ -16,22 +16,25 @@ pub const DRAFT: &str = "draft";
 const DAY: i64 = 86_400_000;
 
 /// Raise this when the tables change, and teach `upgrade` the way there. A database with a higher number is left alone: a newer Peel made it.
-const VERSION: i64 = 2;
+const VERSION: i64 = 4;
 /// `keep` holds small things by kind and id, each as JSON. `accounts` has everyone who signed in here, and `at` is when that was last. `games` has a row for every game of an account:
 /// the line in your list, and the whole game once it was read. `pictures` are only those Peel compares the screen with, as the windows keep their own.
 /// No CHECK on the JSON: looking the file over at the start would then call all of it damaged for one bad row.
 const TABLES: &str = "CREATE TABLE IF NOT EXISTS keep (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (kind, id));
-    CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, at INTEGER NOT NULL, whole INTEGER NOT NULL, rank TEXT NOT NULL, points TEXT NOT NULL) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, at INTEGER NOT NULL, whole INTEGER NOT NULL, rank TEXT NOT NULL, points TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', icon INTEGER) STRICT, WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS games (account TEXT NOT NULL REFERENCES accounts, id INTEGER NOT NULL, at INTEGER NOT NULL, made INTEGER NOT NULL DEFAULT 0, past TEXT NOT NULL, seen TEXT, report TEXT, PRIMARY KEY (account, id)) STRICT;
     CREATE INDEX IF NOT EXISTS newest ON games (account, at DESC);
     CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, at INTEGER NOT NULL, bytes BLOB NOT NULL) STRICT;";
 /// Version 1 had the accounts as JSON in `keep`, and nothing that tied a game to one. These run before and after `TABLES`.
 const FROM_1: [&str; 2] = ["ALTER TABLE games RENAME TO games_1; DROP INDEX newest;",
-    "INSERT INTO accounts SELECT id, id IS (SELECT value ->> '$' FROM keep WHERE kind = 'last-account' AND json_valid(value)), ifnull(value ->> 'whole', 0), ifnull(value ->> 'rank', ''), ifnull(value -> 'points', '{}') FROM keep WHERE kind = 'account' AND json_valid(value);
-    INSERT OR IGNORE INTO accounts SELECT DISTINCT account, 0, 0, '', '{}' FROM games_1;
+    "INSERT INTO accounts (id, at, whole, rank, points) SELECT id, id IS (SELECT value ->> '$' FROM keep WHERE kind = 'last-account' AND json_valid(value)), ifnull(value ->> 'whole', 0), ifnull(value ->> 'rank', ''), ifnull(value -> 'points', '{}') FROM keep WHERE kind = 'account' AND json_valid(value);
+    INSERT OR IGNORE INTO accounts (id, at, whole, rank, points) SELECT DISTINCT account, 0, 0, '', '{}' FROM games_1;
     INSERT INTO games SELECT account, id, at, made, past, seen, report FROM games_1;
     DROP TABLE games_1;
     DELETE FROM keep WHERE kind IN ('account', 'last-account');"];
+/// Version 2 didn't keep what an account is called. Its games know, as everyone's name is saved with them, only without what comes after the #.
+const NAMES: &str = "UPDATE accounts SET name = ifnull((SELECT p.value ->> 'name' FROM games g, json_each(CASE WHEN json_valid(g.report) THEN g.report ELSE '{}' END, '$.players') p
+    WHERE g.account = accounts.id AND p.value ->> 'me' AND p.value ->> 'name' <> '' ORDER BY g.at DESC LIMIT 1), '')";
 
 /// `real` is false when there is only memory to write to.
 pub struct Store { db: Mutex<Connection>, real: bool }
@@ -78,9 +81,17 @@ fn upgrade(db: &mut Connection) -> rusqlite::Result<()> {
     let t = db.transaction_with_behavior(Immediate)?;
     let has = |name: &str| t.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)", [name], |r| r.get::<_, bool>(0));
     let old = has("games")? && !has("accounts")?;
+    let there = has("accounts")?;
+    let lacks = |column: &str| t.query_row("SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('accounts') WHERE name = ?1)", [column], |r| r.get::<_, bool>(0)).map(|no| there && no);
+    // Version 3 brought the names, and version 4 the pictures. Those only League knows.
+    let (nameless, faceless) = (lacks("name")?, lacks("icon")?);
     if old { t.execute_batch(FROM_1[0])?; }
+    if nameless { t.execute_batch("ALTER TABLE accounts ADD COLUMN name TEXT NOT NULL DEFAULT ''")?; }
+    if faceless { t.execute_batch("ALTER TABLE accounts ADD COLUMN icon INTEGER")?; }
     t.execute_batch(TABLES)?;
     if old { t.execute_batch(FROM_1[1])?; }
+    // Signing in brings the name too, so nothing depends on this.
+    if old || nameless { let _ = t.execute(NAMES, []); }
     // 0 stays 0 until the JSON files are in.
     if version(&t)? > 0 { t.pragma_update(None, "user_version", VERSION)?; }
     t.commit()
@@ -113,9 +124,10 @@ fn salvage(from: &Path, db: &mut Connection) -> rusqlite::Result<()> {
         if ![SETTINGS, SETS].contains(&kind.as_str()) { continue; }
         if let Ok(v) = bad.query_row("SELECT value FROM keep WHERE kind = ?1 AND id = ?2", params![kind, id], |r| r.get::<_, String>(0)) { if fine(&v) { t.execute("INSERT OR IGNORE INTO keep VALUES (?1, ?2, ?3)", params![kind, id, v])?; } }
     }
-    if let Ok(mut q) = bad.prepare("SELECT id, at, whole, rank, points FROM accounts") {
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?;
-        for a in rows.flatten().filter(|a| fine(&a.4)) { t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, ?3, ?4, ?5)", params![a.0, a.1, a.2, a.3, a.4])?; }
+    // The file can be from before accounts had a picture, or a name.
+    if let Some(mut q) = ["name, icon", "name, NULL", "'', NULL"].iter().find_map(|new| bad.prepare(&format!("SELECT id, at, whole, rank, points, {new} FROM accounts")).ok()) {
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<i64>>(6)?)))?;
+        for a in rows.flatten().filter(|a| fine(&a.4)) { t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![a.0, a.1, a.2, a.3, a.4, a.5, a.6])?; }
     }
     if let Ok(mut one) = bad.prepare("SELECT at, made, past, seen, report FROM games WHERE account = ?1 AND id = ?2") {
         for (account, id) in ids("games", "account", "id") {
@@ -123,7 +135,7 @@ fn salvage(from: &Path, db: &mut Connection) -> rusqlite::Result<()> {
             if !fine(&past) { continue; }
             // A whole game that is torn can be read again as long as League has it.
             let report = report.filter(|r| fine(r));
-            t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, 0, '', '{}')", params![account, at])?;
+            t.execute("INSERT OR IGNORE INTO accounts VALUES (?1, ?2, 0, '', '{}', '', NULL)", params![account, at])?;
             t.execute("INSERT OR IGNORE INTO games VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![account, id, at, if report.is_some() { made } else { 0 }, past, seen.filter(|s| fine(s)), report])?;
         }
     }
@@ -193,8 +205,8 @@ impl Store {
     pub fn book(&self, most: usize) -> Book {
         let (mut b, db) = (Book::default(), self.db());
         let mut accounts: Vec<(String, Me)> = vec![];
-        if let Ok(mut q) = db.prepare("SELECT id, whole, rank, points FROM accounts ORDER BY at DESC") {
-            if let Ok(rows) = q.query_map([], |r| Ok((r.get(0)?, Me { whole: r.get(1)?, rank: r.get(2)?, points: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(), games: vec![] }))) { accounts.extend(rows.flatten()); }
+        if let Ok(mut q) = db.prepare("SELECT id, whole, rank, points, name, icon FROM accounts ORDER BY at DESC") {
+            if let Ok(rows) = q.query_map([], |r| Ok((r.get(0)?, Me { whole: r.get(1)?, rank: r.get(2)?, points: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(), name: r.get(4)?, icon: r.get(5)?, games: vec![] }))) { accounts.extend(rows.flatten()); }
         }
         b.last = accounts.first().map(|a| a.0.clone()).unwrap_or_default();
         for (id, mut me) in accounts {
@@ -210,6 +222,8 @@ impl Store {
     /// The account that is signed in now. League never gives more than `ASK` games, so older ones can't have changed.
     /// All of those are sent and not just the new one: only what changed is really written, and what failed before is made good.
     pub fn put_me(&self, id: &str, me: &Me) -> bool { self.change(|t| put_me(t, id, me, now_ms(), mine::ASK, false)) }
+    /// The picture of an account that isn't signed in, so it stays below the one that is.
+    pub fn put_icon(&self, id: &str, icon: i64) -> bool { self.change(|t| t.execute("UPDATE accounts SET icon = ?2 WHERE id = ?1", params![id, icon]).map(|_| ())) }
     /// One whole game, as it is shown when you open it. False when it is worth reading again: an older version of Peel read it, or something was missing.
     pub fn report(&self, account: &str, id: i64) -> Option<(Value, bool)> {
         let (text, made): (String, i64) = self.db().query_row("SELECT report, made FROM games WHERE account = ?1 AND id = ?2 AND report IS NOT NULL", params![account, id], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()??;
@@ -231,7 +245,7 @@ impl Store {
 /// `old` comes from the files of before, and changes nothing that is there already.
 fn put_me(t: &Transaction, id: &str, me: &Me, at: i64, most: usize, old: bool) -> rusqlite::Result<()> {
     let or = |update: &str| if old { "NOTHING".to_string() } else { format!("UPDATE SET {update}") };
-    t.execute(&format!("INSERT INTO accounts VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO {}", or("at = excluded.at, whole = excluded.whole, rank = excluded.rank, points = excluded.points")), params![id, at, me.whole, me.rank, json(&me.points)])?;
+    t.execute(&format!("INSERT INTO accounts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO {}", or("at = excluded.at, whole = excluded.whole, rank = excluded.rank, points = excluded.points, name = excluded.name, icon = excluded.icon")), params![id, at, me.whole, me.rank, json(&me.points), me.name, me.icon])?;
     // How you played comes with the whole game, and has its own column. Here it is only filled in, for games from before the database.
     let mut q = t.prepare(&format!("INSERT INTO games (account, id, at, past, seen) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO {}", or("at = excluded.at, past = excluded.past WHERE past <> excluded.past")))?;
     for g in me.games.iter().take(most) { q.execute(params![id, g.id, g.at, json(&Past { seen: None, ..g.clone() }), g.seen.as_ref().map(json)])?; }

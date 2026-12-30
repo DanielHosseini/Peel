@@ -3,7 +3,7 @@
   import Benchmark from "./Benchmark.svelte";
   import Trinket from "./Trinket.svelte";
   import { peel, spawnIcon } from "./peel.svelte";
-  export type Kind = "items" | "skill" | "bench" | "augments" | "objectives" | "relics" | "trinket" | "players" | "details" | "runes" | "spells" | "itemSets" | "bestPick";
+  export type Kind = "items" | "skill" | "bench" | "augments" | "objectives" | "relics" | "inhibs" | "timers" | "trinket" | "players" | "details" | "runes" | "spells" | "itemSets" | "bestPick";
   let { kind }: { kind: Kind } = $props();
   const bench = [{ name: "Minions", mine: 142, theirs: 131, good: true }, { name: "Kills and assists", mine: 9, theirs: 11, good: false }, { name: "Item gold", mine: 7400, theirs: 6200, good: true }];
   // Three gold ones, as the game never mixes silver, gold and prismatic in one choice.
@@ -11,6 +11,10 @@
   const people: [number, string, number][][] = [[[53, "Gold II", 58], [103, "Gold IV", 49], [254, "Platinum IV", 61]], [[222, "Emerald IV", 64], [89, "Gold I", 52], [122, "Silver I", 41]]];
   const rows: [number, string, number, string, number, string, number][] = [[103, "gold", 49, "−3.6k", 64, "emerald", 222], [86, "platinum", 61, "+300", 41, "silver", 122]];
   const picks: [number, number, string][] = [[99, 49, "B"], [17, 54, "S"], [53, 47, "C"]];
+  // Where these camps lie in the picture, in percent.
+  const camps: [number, number, string][] = [[26.3, 20.3, "0:42"], [52.6, 71.7, "1:48"], [74.2, 13.9, "1:05"]];
+  // And these inhibitors of the red team.
+  const fallen: [number, number, string][] = [[64.7, 71.1, "3:24"], [86.3, 78.6, "0:47"]];
   const flashLeft = $derived(peel.settings.flash === "left");
 </script>
 
@@ -25,6 +29,7 @@
       {:else if kind === "bench"}<div class="panel"><Benchmark rows={bench} rival={122} trend={[0, 40, -120, -260, -180, 90, 60, 380, 520, 460, 790, 1040]} /></div>
       {:else if kind === "objectives"}<p class="panel soon"><img src={spawnIcon("Baron")} alt="" /><span><strong>Baron</strong> in <b>12s</b></span></p>
       {:else if kind === "relics"}<b class="time">64</b><b class="time second">&lt;38</b>
+      {:else if kind === "timers" || kind === "inhibs"}{#each kind === "timers" ? camps : fallen as [x, y, left] (left)}<b class="time" style:left="{x}%" style:top="{y}%">{left}</b>{/each}
       {:else if kind === "trinket"}<Trinket item={3340} />
       {:else if kind === "augments"}
         {#each cards as [icon, name, grade], i (icon)}<div class="card"><img src={peel.augmentIcon(`assets/ux/cherry/augments/icons/${icon}_large.png`)} alt="" /><span>{name}</span><b class="t{"SABCD".indexOf(grade)}" class:best={i === 0}>{grade}</b></div>{/each}

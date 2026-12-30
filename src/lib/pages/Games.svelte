@@ -21,7 +21,8 @@
     if (busy) return;
     // What was said about another game stays until there is something new to say.
     busy = g.id;
-    try { const r = await call<Report>("get_game", { id: g.id }); trouble = null; if (r && here) open(r); } catch (e) { trouble = { id: g.id, text: String(e) }; }
+    const account = peel.mine?.id ?? "";
+    try { const r = await call<Report>("get_game", { account, id: g.id }); trouble = null; if (r && here && peel.shows(account)) open(r); } catch (e) { trouble = { id: g.id, text: String(e) }; }
     busy = 0;
   }
 </script>

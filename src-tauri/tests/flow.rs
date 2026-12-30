@@ -3,7 +3,7 @@
 mod apart;
 use apart::{alone, empty};
 use futures_util::{SinkExt, StreamExt};
-use peel_lib::{engine::{Engine, State, toggle_overlay}, lcu, opgg, statics::*, store::{SETTINGS, store}};
+use peel_lib::{engine::{Engine, State, toggle_overlay}, lcu, opgg, report, statics::*, store::{SETTINGS, store}};
 use serde_json::{Value, json};
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 use tauri::test::MockRuntime;
@@ -13,6 +13,7 @@ macro_rules! parts { ($($name:ident => $part:ident),*) => { $(#[test] fn $name()
 parts!(a_lost_connection_keeps_what_you_changed_and_a_dodge_does_not => reconnect, a_refused_page_is_not_your_change => refused, a_slow_client_is_not_your_change => slow, every_rune_page_is_in_leagues_own_menu => menu, few_rune_pages_hold_the_best_one => room, a_rune_page_you_edit_is_yours => edited, a_refusal_is_shown_once => once, a_page_you_pick_while_ours_are_written_stays => grab,
     classic_writes_nothing => classic, an_empty_list_is_asked_for_twice => sets, the_client_knows_the_patch => patch, a_banned_champion_makes_room_for_the_next => bans, flash_starts_on_the_key_you_play_it_on => flash, mayhem_ranks_by_its_own_list => mayhem, the_graphs_join_the_result => after, another_account_is_not_compared_with_the_last => accounts, a_new_level_shows_at_once => level, the_overlay_stays_hidden_for_one_game => hidden, everyone_is_looked_up_in_every_mode => modes, every_mode_gets_its_spells => spells, your_spells_are_never_overwritten => hands, a_click_takes_the_champion => take,
     boots_make_room_for_another_item => shoes, the_build_you_pick_goes_on_top => way, the_matchup_picks_the_build => matchup, shop_pages_stand_above_those_of_others => shelf, a_click_before_the_first_look_is_yours => first, your_choice_outlives_both_programs => crash, a_slow_switch_is_still_ours => slowly, old_spells_put_back_at_once_are_yours => revert, a_choice_made_while_it_is_off_stays => away, a_click_puts_our_spells_in_anyway => press, the_numbers_are_those_of_your_lane => numbers, a_rune_page_picked_before_the_champion_is_yours => early, runes_chosen_before_the_queue_stay => swift, a_slow_list_of_spells_is_asked_for_again => late_list);
+parts!(camp_timers_change_nothing_else => timers);
 // Only Windows asks League for its window mode. On a Mac the overlay lies over the game in every one.
 #[cfg(windows)]
 parts!(borderless_changes_nothing_else => borderless);
@@ -51,7 +52,9 @@ impl World {
             ("GET", "/lol-champ-select/v1/session") if self.phase == "ChampSelect" => { if self.champ > 0 { if let Some(two) = self.quick.take() { self.spells = two; } } self.draft() }
             ("GET", "/lol-champ-select/v1/pickable-champion-ids") if !self.owned.is_empty() => json!(self.owned),
             ("GET", "/lol-lobby-team-builder/champ-select/v1/subset-champion-list") if self.phase == "ChampSelect" => json!(self.cards),
-            ("GET", "/lol-summoner/v1/current-summoner") if !self.me.is_empty() => json!({ "puuid": self.me, "summonerId": 9 }),
+            ("GET", "/lol-summoner/v1/current-summoner") if !self.me.is_empty() => json!({ "puuid": self.me, "summonerId": 9, "gameName": format!("Player {}", self.me), "tagLine": "EUW", "profileIconId": 29 }),
+            // Your other account, while you are signed in to the second one.
+            ("GET", "/lol-summoner/v2/summoners/puuid/p4") if self.me == "p5" => json!({ "profileIconId": 588 }),
             ("GET", "/lol-patch/v1/game-version") if !self.version.is_null() => self.version.clone(),
             ("GET", p) if p == format!("/lol-match-history/v1/products/lol/{}/matches", self.me) && !self.games.is_null() => self.games.clone(),
             ("GET", p) if p.starts_with("/lol-match-history/v1/products/lol/p") && !self.theirs.is_empty() => {
@@ -191,6 +194,8 @@ async fn until(e: &Engine<MockRuntime>, c: &Client, what: &str, f: impl Fn(&Stat
     for _ in 0..300 { if f(&e.state.lock().unwrap(), &c.world.lock().unwrap()) { return; } nap(50).await; }
     panic!("not seen: {what}\n{}\n{:?}", serde_json::to_string(&*e.state.lock().unwrap()).unwrap(), c.look(|w| (w.writes.clone(), w.page(), w.spells)));
 }
+/// Whether a rune page looks as if League uses it.
+fn marked(s: &State) -> bool { s.select.as_ref().is_some_and(|x| x.rune_on) }
 fn runes(s: &State) -> &str { s.select.as_ref().map_or("", |x| &x.rune_state) }
 fn all_saved(s: &State, w: &World) -> bool { runes(s) == "saved" && s.select.as_ref().is_some_and(|x| x.spell_state == "set" && x.shop == "saved") && w.page().1.starts_with("Peel: ") && w.spells == [4, 14] && w.sets["itemSets"][0]["title"].as_str().unwrap().starts_with("Peel: ") }
 fn yours(s: &State, w: &World) -> bool { runes(s) == "yours" && s.select.as_ref().unwrap().spell_state == "yours" && w.page() == (8005, "Mine".into()) && w.spells == [4, 3] }
@@ -487,6 +492,7 @@ async fn refused() {
     c.now(|w| w.refuse = true);
     e.choose_rune(1).await;
     assert_eq!(runes(&e.state.lock().unwrap()), "League didn’t accept the rune page (404)");
+    assert!(!marked(&e.state.lock().unwrap()), "a refused page isn't in use");
     nap(1500).await;
     c.now(|w| w.refuse = false);
     nap(1000).await;
@@ -502,7 +508,7 @@ async fn refused() {
 /// The names of all rune pages in League, yours first.
 fn names(w: &World) -> Vec<&str> { w.pages.iter().map(|p| p["name"].as_str().unwrap()).collect() }
 /// This page is in use, in League and in the app.
-fn uses(s: &State, w: &World, rune: i64) -> bool { runes(s) == "saved" && w.page().0 == rune && s.select.as_ref().is_some_and(|x| x.runes[x.rune].page.perks[0] == rune) }
+fn uses(s: &State, w: &World, rune: i64) -> bool { runes(s) == "saved" && marked(s) && w.page().0 == rune && s.select.as_ref().is_some_and(|x| x.runes[x.rune].page.perks[0] == rune) }
 
 #[tokio::test(flavor = "multi_thread")] #[ignore]
 async fn menu() {
@@ -560,10 +566,23 @@ async fn menu() {
     until(&e, &c, "off", |s, _| runes(s) == "off" && s.select.as_ref().is_some_and(|x| x.runes.len() == 2)).await;
     nap(500).await;
     assert_eq!(c.look(|w| w.page().0), 8005);
+    assert!(!marked(&e.state.lock().unwrap()), "none of ours is in use, so none looks like it");
     e.choose_rune(1).await;
     until(&e, &c, "clicked", |s, w| uses(s, w, USUAL[0]) && names(w).len() == 3).await;
     c.pick(LANE[0]);
     until(&e, &c, "still goes along", |s, w| uses(s, w, LANE[0])).await;
+    c.pick(USUAL[0]);
+    until(&e, &c, "and back", |s, w| uses(s, w, USUAL[0])).await;
+    // The next game on the same champion: the page from before is still in use, so it is marked, and nothing is written.
+    again(&c);
+    until(&e, &c, "dodged once more", |s, _| s.phase == "idle").await;
+    let n = c.look(|w| w.writes.len());
+    c.now(|w| { w.phase = "ChampSelect"; w.id += 1; });
+    until(&e, &c, "still in use", |s, w| uses(s, w, USUAL[0])).await;
+    c.look(|w| assert!(!w.writes[n..].iter().any(|w| w.contains("/lol-perks/")), "{:?}", &w.writes[n..]));
+    // Then you take one of your own.
+    c.pick(8005);
+    until(&e, &c, "your own", |s, _| runes(s) == "yours" && !marked(s)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")] #[ignore]
@@ -879,6 +898,53 @@ async fn bans() {
 }
 
 #[tokio::test(flavor = "multi_thread")] #[ignore]
+async fn timers() {
+    let c = Client::open().await;
+    let (_app, e) = engine(&c).await;
+    let shown = || e.state.lock().unwrap().camp_timers;
+    let hud = |on: bool, camps: bool| json!({ "General": { "WindowMode": 2, "Width": 3840 }, "HUD": { "MinimapScale": 1.5, "MinimapEnableAllTimers": on, "ShowNeutralCamps": camps } });
+    until(&e, &c, "the client", |s, _| s.phase == "idle").await;
+    assert!(shown().is_none() && e.set_camp_timers(true).await.unwrap_err().starts_with("League didn’t say"), "a League without this setting");
+    c.now(|w| w.settings = hud(false, true));
+    until(&e, &c, "off", |s, _| s.camp_timers == Some(false)).await;
+    c.now(|w| w.stubborn = true);
+    assert!(e.set_camp_timers(true).await.unwrap_err().starts_with("League kept it") && shown() == Some(false));
+    c.now(|w| { w.stubborn = false; w.phase = "InProgress"; w.writes.clear(); });
+    until(&e, &c, "a game", |s, _| s.phase == "game").await;
+    assert!(e.set_camp_timers(true).await.unwrap_err().contains("already open") && c.look(|w| w.writes.is_empty() && w.settings == hud(false, true)), "never during a game");
+    c.now(|w| w.phase = "None");
+    until(&e, &c, "no game", |s, _| s.phase == "idle").await;
+    assert!(c.look(|w| w.writes.is_empty()), "never without a click");
+    e.set_camp_timers(true).await.unwrap();
+    assert!(shown() == Some(true) && c.look(|w| w.settings == hud(true, true)), "known at once, and nothing else changed");
+    let writes = c.look(|w| w.writes.len());
+    e.set_camp_timers(true).await.unwrap();
+    assert_eq!(c.look(|w| w.writes.len()), writes, "it was on already");
+    e.set_camp_timers(false).await.unwrap();
+    assert!(shown() == Some(false) && c.look(|w| w.settings == hud(false, true)), "the camps stay on the map");
+    // You hid the camps, so there is nothing to see until they are back.
+    c.now(|w| w.settings = hud(true, false));
+    e.set_camp_timers(true).await.unwrap();
+    assert!(shown() == Some(true) && c.look(|w| w.settings == hud(true, true)));
+    // Changed in League itself.
+    c.now(|w| w.settings = hud(false, true));
+    until(&e, &c, "off again", |s, _| s.camp_timers == Some(false)).await;
+    // And in champion select, where the switch still works.
+    c.now(|w| { w.phase = "ChampSelect"; w.settings = hud(true, true); });
+    until(&e, &c, "on, in champion select", |s, _| s.phase == "select" && s.camp_timers == Some(true)).await;
+    // The game opens while a slow client still answers your click.
+    c.now(|w| { w.writes.clear(); w.slow = vec![("GET /lol-game-settings/v1/game-settings", 2500)]; });
+    let (late, _) = tokio::join!(e.set_camp_timers(false), async { tokio::time::sleep(Duration::from_millis(300)).await; c.now(|w| w.phase = "GameStart"); });
+    assert!(late.unwrap_err().contains("already open") && e.state.lock().unwrap().phase == "loading" && c.look(|w| w.settings == hud(true, true) && !w.writes.iter().any(|x| x.contains("game-settings"))), "not once the game is loading");
+    c.now(|w| { w.phase = "None"; w.slow.clear(); });
+    until(&e, &c, "no game again", |s, _| s.phase == "idle").await;
+    e.client.write().unwrap().take();
+    assert!(e.set_camp_timers(true).await.unwrap_err().starts_with("Open League"));
+    let _ = c.wire.send(String::new());
+    until(&e, &c, "nothing known without League", |s, _| s.phase == "offline" && s.camp_timers.is_none()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")] #[ignore]
 async fn borderless() {
     let c = Client::open().await;
     let (_app, e) = engine(&c).await;
@@ -1038,13 +1104,13 @@ async fn after() {
     let mut old = report(&e.state.lock().unwrap()).unwrap();
     for p in &mut old.players { p.name.clear(); }
     assert!(store().put_report("p4", 70, &old, false) && called(&store().report("p4", 70).unwrap().0).concat().is_empty());
-    assert_eq!(called(&e.game(70).await.unwrap()), all);
+    assert_eq!(called(&e.game("p4", 70).await.unwrap()), all);
     // League is closed: the whole game still opens, with its graphs and everyone's name. Another one says what to do.
     let there = e.client.write().unwrap().take();
-    let kept = e.game(70).await.unwrap();
+    let kept = e.game("p4", 70).await.unwrap();
     assert_eq!(called(&kept), all);
     assert!(kept["story"]["kills"].as_array().unwrap().len() == 16 && kept["players"].as_array().unwrap().len() == 10 && !kept.to_string().contains("p4"));
-    assert!(e.game(12345).await.unwrap_err().contains("Open League once"));
+    assert!(e.game("p4", 12345).await.unwrap_err().contains("Open League once"));
     *e.client.write().unwrap() = there;
     assert!(store().unread("p4", 100).is_empty() && store().book(10).me().unwrap().games[0].seen.is_some(), "kept for how you play");
     // Closed before the graphs came: it doesn't open again.
@@ -1065,13 +1131,20 @@ async fn accounts() {
     // Six older games with 1000 damage a minute for the first account, and 4000 for the second. The game to open has 2000 for both.
     let games = |damage: i64| json!({ "games": { "games": (1..7).map(|i| json!({ "gameId": i, "gameCreation": i, "gameMode": "KIWI", "queueId": 2400, "gameDuration": 600, "participants": [{ "championId": 53, "stats": { "win": true, "totalDamageDealtToChampions": damage * 10 } }] })).collect::<Vec<_>>() } });
     c.now(|w| { w.games = games(1000); w.ended = json!({ "gameId": 70, "gameMode": "KIWI", "queueId": 2400, "mapId": 12, "gameDuration": 600, "participantIdentities": [{ "participantId": 1, "player": { "puuid": "p4" } }, { "participantId": 2, "player": { "puuid": "p5" } }],
-        "participants": (1..3).map(|i| json!({ "participantId": i, "teamId": i * 100, "championId": 53, "stats": { "win": true, "totalDamageDealtToChampions": 20_000 } })).collect::<Vec<_>>() }); });
+        "participants": (1..3).map(|i| json!({ "participantId": i, "teamId": i * 100, "championId": 53, "stats": { "win": true, "totalDamageDealtToChampions": 20_000 } })).collect::<Vec<_>>() });
+        // League takes its time with the whole games from the list, so the first account's are still on their way when the second one signs in.
+        w.line = json!({ "frames": [{ "timestamp": 0, "participantFrames": {}, "events": [] }, { "timestamp": 60_000, "participantFrames": {}, "events": [] }] });
+        w.slow = ["GET /lol-match-history/v1/games/1", "GET /lol-match-history/v1/games/2", "GET /lol-match-history/v1/games/3", "GET /lol-match-history/v1/games/4", "GET /lol-match-history/v1/games/5", "GET /lol-match-history/v1/games/6"].map(|g| (g, 700)).into(); });
     let (_app, e) = engine(&c).await;
-    let form = async || e.game(70).await.ok().and_then(|r| r["form"].as_f64());
-    let soon = async |want: f64| { for _ in 0..200 { if form().await.is_some_and(|f| (f - want).abs() < 0.01) { return true; } nap(50).await; } false };
-    assert!(soon(1.0).await, "twice as much as the first account usually does");
-    // Kept a moment later than they are used.
-    until(&e, &c, "the first account's games kept", |_, _| e.book.read().unwrap().all.get("p4").is_some_and(|m| m.games.len() == 6)).await;
+    let form = async |who: &str| e.game(who, 70).await.ok().and_then(|r| r["form"].as_f64());
+    let soon = async |who: &str, want: f64| { for _ in 0..200 { if form(who).await.is_some_and(|f| (f - want).abs() < 0.01) { return true; } nap(50).await; } false };
+    assert!(soon("p4", 1.0).await, "twice as much as the first account usually does");
+    // Kept a moment later than they are used. Signing out before the list is complete would end the reading there.
+    until(&e, &c, "the first account's games kept", |_, _| e.book.read().unwrap().all.get("p4").is_some_and(|m| m.games.len() == 6 && m.whole)).await;
+    // An older Peel didn't keep the picture.
+    let icon = |who: &str| (e.book.read().unwrap().all[who].icon, store().book(9).all[who].icon);
+    assert_eq!(icon("p4"), (Some(29), Some(29)));
+    e.book.write().unwrap().all.get_mut("p4").unwrap().icon = None;
     // Signed out, and League answers for a while before the next account is there.
     c.now(|w| w.me = "");
     let _ = c.wire.send(String::new());
@@ -1079,12 +1152,50 @@ async fn accounts() {
     until(&e, &c, "back", |s, _| s.phase == "idle").await;
     nap(500).await;
     c.now(|w| { w.me = "p5"; w.games = Value::Null; });
-    for _ in 0..10 { assert_eq!(form().await, None, "the last account's games say nothing about this one"); nap(50).await; }
+    for _ in 0..10 { assert_eq!(form("p5").await, None, "the last account's games say nothing about this one"); nap(50).await; }
     c.now(|w| w.games = games(4000));
     // A champion select reads them again, in case the list was not there in time.
     c.now(|w| w.phase = "ChampSelect");
-    assert!(soon(-0.5).await, "half of what this account usually does");
-    until(&e, &c, "both accounts, each with its own games", |_, _| { let b = e.book.read().unwrap(); b.last == "p5" && b.all.len() == 2 && b.all["p4"].games.len() == 6 }).await;
+    assert!(soon("p5", -0.5).await, "half of what this account usually does");
+    // The start pages wait until champion select is over.
+    c.now(|w| w.phase = "None");
+    until(&e, &c, "both accounts, each with its own games", |_, _| { let b = e.book.read().unwrap(); b.last == "p5" && b.all.len() == 2 && ["p4", "p5"].iter().all(|who| b.all[*who].games.len() == 6 && b.all[*who].whole) }).await;
+    // From the list that the champion select read again, as League has none now.
+    let list = c.world.lock().unwrap().games.take();
+    assert!(soon("p5", -0.5).await, "still known without asking League");
+    // The first account's whole games were still being read when the second one signed in. That mustn't bring it back, here or at the next start.
+    until(&e, &c, "how the first account played", |_, _| e.book.read().unwrap().all["p4"].games.iter().all(|g| g.seen.is_some())).await;
+    nap(200).await;
+    assert_eq!((e.book.read().unwrap().last.as_str(), store().book(9).last.as_str()), ("p5", "p5"));
+    // All of them were compared with the first account's own games, also those that were read after the change.
+    let kept = |id: i64| store().report("p4", id).map(|(r, whole)| (r["form"].as_f64(), whole));
+    for id in 1..7 { assert_eq!(kept(id), Some((Some(1.0), true)), "game {id}"); }
+    // League tells the other account's picture without signing in to it.
+    assert_eq!([icon("p4"), icon("p5")], [(Some(588), Some(588)), (Some(29), Some(29))]);
+    // You can look at either of them, and the one signed in comes first.
+    let page = |who: &str| e.book.read().unwrap().page(who).unwrap();
+    assert_eq!(["", "p5", "p4", "stranger"].map(|who| page(who)["id"].as_str().unwrap().to_string()), ["p5", "p5", "p4", "p5"]);
+    let p4 = page("p4");
+    assert_eq!((p4["last"].as_str(), p4["games"].as_array().unwrap().len(), p4["looks"]["all"]["games"].as_i64()), (Some("p5"), 6, Some(6)));
+    assert_eq!(p4["accounts"].as_array().unwrap().iter().map(|a| (a["id"].as_str().unwrap(), a["name"].as_str().unwrap(), a["games"].as_i64().unwrap(), a["champ"].as_i64().unwrap())).collect::<Vec<_>>(), [("p5", "Player p5#EUW", 6, 53), ("p4", "Player p4#EUW", 6, 53)]);
+    // A game of the other one that wasn't read yet comes from League too, and belongs to that account. When League doesn't give that account's list,
+    // nothing is known about its usual damage. The game opens, but it isn't finished, and what was saved about that stays.
+    for form in [Some(0.5), None] {
+        assert!(store().put_report("p4", 3, &report::Report { form, ..Default::default() }, false));
+        let r = e.game("p4", 3).await.unwrap();
+        assert!(r["players"].as_array().unwrap().iter().any(|p| p["me"] == true && p["ours"] == true) && r["won"] == true && r["form"].is_null());
+        assert_eq!(kept(3), Some((form, false)));
+    }
+    // With the list it is compared with that account's own games, and not with those of the one signed in.
+    c.now(|w| w.theirs = games(1000)["games"]["games"].as_array().unwrap().clone());
+    assert_eq!((e.game("p4", 3).await.unwrap()["form"].as_f64(), kept(3)), (Some(1.0), Some((Some(1.0), true))));
+    c.now(|w| w.games = list);
+    // With League closed both still open. One that was never read says what to do, which is something else for each.
+    e.client.write().unwrap().take();
+    for (who, how) in [("p4", "Sign in to this account"), ("p5", "Open League once")] {
+        until(&e, &c, "its games", |_, _| store().unread(who, 9).is_empty()).await;
+        assert!(e.game(who, 5).await.is_ok() && e.game(who, 99).await.is_err_and(|t| t.contains(how)));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")] #[ignore]

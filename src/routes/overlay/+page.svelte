@@ -8,7 +8,7 @@
   import Meet from "$lib/Meet.svelte";
   import SpellNote from "$lib/SpellNote.svelte";
   import Trinket from "$lib/Trinket.svelte";
-  import { peel, gold, standing, crest, form, tone, only, spawnIcon, type Row } from "$lib/peel.svelte";
+  import { peel, clock, gold, standing, crest, form, tone, only, spawnIcon, type Row } from "$lib/peel.svelte";
   onMount(() => { peel.start(false); });
   const g = $derived(peel.state.game);
   const lobby = $derived(!g && peel.state.lobby && !peel.state.lobby.over ? peel.state.lobby : null);
@@ -90,6 +90,7 @@
     <div class="soon" in:fly={{ x: 40, duration: 320, easing: cubicOut }}>{#each g.spawns as s (s.name)}<p><img src={spawnIcon(s.name)} alt="" /><span><strong>{s.name}</strong> in <b>{s.left}s</b></span></p>{/each}</div>
   {/if}
   {#each g.relics as r (`${r.x} ${r.y}`)}<span class="relic" style:left="{r.x * 100}vw" style:top="{r.y * 100}vh" style:font-size="max(11px, {r.size * 4.4}vh)">{r.most ? "<" : ""}{r.left}</span>{/each}
+  {#each g.inhibs as i (`${i.x} ${i.y}`)}<span class="relic inhib" style:left="{i.x * 100}vw" style:top="{i.y * 100}vh" style:font-size="max(10px, {i.size * 4.4}vh)">{clock(i.left)}</span>{/each}
   {#if g.trinket && g.ward}{@const [x, y, size] = g.trinket}<div class="trinket" style:right="max(38vw, {(1 - x) * 100}vw - {size * 50}vh)" style:bottom="{(1 - y + size * 1.55) * 100}vh" in:fly={{ y: 12, duration: 320, easing: cubicOut }}><Trinket item={g.ward} text={fresh} /></div>{/if}
 {/if}
 </div>
@@ -145,8 +146,10 @@
   .soon img { width: 2.6rem; height: 2.6rem; }
   .soon span { color: var(--ink); font-size: 1.15rem; }
   .soon b { color: var(--us); font-variant-numeric: tabular-nums; }
-  /* Right on the relic. Peel reads the cross through it, so keep it see-through, and never make it green. */
+  /* Right on the relic or the inhibitor. Peel reads a relic's cross through it, so keep it see-through, and never make it green. */
   .relic { position: fixed; translate: -50% -50%; padding: 0 0.25em; border-radius: 0.3em; background: color-mix(in srgb, var(--scrim) 60%, transparent); line-height: 1.2; font-weight: 750; font-variant-numeric: tabular-nums; }
+  /* On a small screen the ones in the middle and on top are as far apart as their numbers are wide. */
+  .inhib { padding: 0; }
   /* Above the item slots: the slot itself is read from the picture, and so is the minimap right of 62%. */
   .trinket { position: fixed; }
 </style>

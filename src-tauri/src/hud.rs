@@ -1,4 +1,4 @@
-//! What League itself shows around the edges of the screen: health relics on the minimap and their timers on the scoreboard, and your trinket.
+//! What League itself shows around the edges of the screen: the minimap with its health relics and inhibitors, the relics' timers on the scoreboard, and your trinket.
 //! Works on pictures only, so all of it can be tested without a game.
 use crate::vision::Shot;
 use std::f64::consts::TAU;
@@ -33,38 +33,40 @@ const BLOOM: [(f64, f64); 4] = [(4707.0, 4033.0), (5919.0, 5216.0), (7559.0, 682
 /// When the first ones appear, and how long a new one takes. That starts when the healing beam comes down, which is also when the cross leaves the minimap (measured in two recorded games).
 const FIRST: [f64; 4] = [150.0, 105.0, 105.0, 150.0];
 const AGAIN: f64 = 90.0;
-/// Every look of the map as a small grey picture: Howling Abyss, Butcher's Bridge, Koeshin's Crossing (Bloom), Crepe and Jade. Made by `examples/minimaps.rs`.
+/// Every look of the map as a small grey picture: Howling Abyss, Butcher's Bridge, Koeshin's Crossing (Bloom), Crepe and Jade, and then the Rift: as it starts, and as each kind of dragon changes it. Made by `examples/minimaps.rs`.
 const LOOKS: &[u8] = include_bytes!("../data/minimaps.gray");
 const GRID: usize = 64;
+/// From this look on it is the Rift.
+const RIFT: usize = 5;
 /// The colour of the lane where the relics lie, in the same order.
 pub const GROUND: [[f64; 3]; 5] = [[173.0, 159.0, 134.0], [193.0, 170.0, 133.0], [215.0, 201.0, 210.0], [168.0, 157.0, 155.0], [175.0, 132.0, 85.0]];
 
-/// A health relic that is away: where it lies and how large the minimap is, in pixels of the shot.
+/// A health relic or an inhibitor that is away: where it is and how large the minimap is, in pixels of the shot.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Relic { pub x: f64, pub y: f64, pub size: f64, /** seconds until it is back */ pub left: f64, /** nobody saw it being taken, so it can be back sooner */ pub most: bool }
 /// Where the minimap is, which look it has, and how brightly it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Map { pub x: f64, pub y: f64, pub side: f64, pub look: usize, light: f64 }
 
-/// How well the best look fits a minimap in this place. Only the parts beside the lane count: nobody can walk there, so they never change.
-fn looks(s: &Shot, x: f64, y: f64, side: f64) -> (f64, Map) {
-    let still = || (0..GRID * GRID).map(|i| (i % GRID, i / GRID)).filter(|(x, y)| ((x + y + 1) as f64 / GRID as f64 - 1.0).abs() > 0.27 && !(*x < 7 && *y < 7) && (2..GRID - 2).contains(x) && (2..GRID - 2).contains(y)).step_by(3);
+/// How well the best look fits a minimap in this place. In ARAM only the parts beside the lane count: nobody can walk there, so they never change. The Rift is known by its black walls, which are everywhere.
+fn looks(s: &Shot, x: f64, y: f64, side: f64, rift: bool) -> (f64, Map) {
+    let still = || (0..GRID * GRID).map(|i| (i % GRID, i / GRID)).filter(|(x, y)| (rift || ((x + y + 1) as f64 / GRID as f64 - 1.0).abs() > 0.27 && !(*x < 7 && *y < 7)) && (2..GRID - 2).contains(x) && (2..GRID - 2).contains(y)).step_by(3);
     let cell = side / GRID as f64;
     let seen: Vec<f64> = still().map(|(i, j)| [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].iter().map(|d| s.light(x + (i as f64 + d.0) * cell, y + (j as f64 + d.1) * cell)).sum::<f64>() / 4.0).collect();
-    LOOKS.chunks_exact(GRID * GRID).enumerate().map(|(look, l)| {
+    LOOKS.chunks_exact(GRID * GRID).enumerate().filter(|(look, _)| (*look >= RIFT) == rift).map(|(look, l)| {
         let real: Vec<f64> = still().map(|(i, j)| l[j * GRID + i] as f64).collect();
         (alike(&seen, &real), Map { x, y, side, look, light: seen.iter().sum::<f64>() / real.iter().sum::<f64>() })
     }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
 }
 /// Finds the minimap by its picture, in every size. It stands in the lower right corner, and its distance from both edges goes with its size (from the game's own layout).
-pub fn find_map(s: &Shot, game_h: f64) -> Option<Map> {
+pub fn find_map(s: &Shot, game_h: f64, rift: bool) -> Option<Map> {
     let (w, h, mut side) = (s.w as f64, s.h as f64, game_h * 0.1);
-    let mut best = looks(s, w - side * 1.042, h - side * 1.05, side);
-    while side * 1.05 < w.min(h) { let f = looks(s, w - side * 1.042, h - side * 1.05, side); if f.0 > best.0 { best = f; } side *= 1.006; }
+    let mut best = looks(s, w - side * 1.042, h - side * 1.05, side, rift);
+    while side * 1.05 < w.min(h) { let f = looks(s, w - side * 1.042, h - side * 1.05, side, rift); if f.0 > best.0 { best = f; } side *= 1.006; }
     if best.0 < 0.4 { return None; }
     for step in [0.004, 0.0015] { for _ in 0..4 {
         let (from, m) = best; let d = m.side * step;
-        for z in [-d, 0.0, d] { for i in -1..2 { for j in -1..2 { let f = looks(s, m.x + i as f64 * d - z / 2.0, m.y + j as f64 * d - z / 2.0, m.side + z); if f.0 > best.0 { best = f; } } } }
+        for z in [-d, 0.0, d] { for i in -1..2 { for j in -1..2 { let f = looks(s, m.x + i as f64 * d - z / 2.0, m.y + j as f64 * d - z / 2.0, m.side + z, rift); if f.0 > best.0 { best = f; } } } }
         if best.0 == from { break; }
     } }
     // On real screens the minimap reaches 0.75 to 0.99, and nothing else came above 0.4.
@@ -72,9 +74,28 @@ pub fn find_map(s: &Shot, game_h: f64) -> Option<Map> {
 }
 impl Map {
     /// Whether it is still there. Something can lie over it for a moment.
-    fn check(self, s: &Shot) -> Option<Map> { let f = looks(s, self.x, self.y, self.side); (f.0 > 0.6).then_some(f.1) }
+    fn check(self, s: &Shot) -> Option<Map> { let f = looks(s, self.x, self.y, self.side, self.look >= RIFT); (f.0 > 0.6).then_some(f.1) }
+    /// The middle of an inhibitor, by its number in `INHIBS`, in pixels of the shot.
+    pub fn inhib(&self, i: usize) -> (f64, f64) {
+        let (p, [left, low, right, high]) = if self.look >= RIFT { (INHIBS[i], [-120.0, -120.0, 14870.0, 14980.0]) } else { (ABYSS[i / 3], [0.0, 0.0, SIDE, SIDE]) };
+        (self.x + self.side * (p.0 - left) / (right - left), self.y + self.side * (high - p.1) / (high - low))
+    }
     /// The middle of a relic, in pixels of the shot.
     pub fn relic(&self, i: usize) -> (f64, f64) { let r = if self.look == 2 { BLOOM[i] } else { RELICS[i] }; (self.x + self.side * r.0 / SIDE, self.y + self.side * (1.0 - r.1 / SIDE)) }
+}
+
+/// Follows where the minimap is.
+#[derive(Default, Clone, Copy)]
+pub struct Place { /** where it was seen last, as something can lie over it for a moment */ pub map: Option<Map>, /** when to search for it again */ next: f64 }
+impl Place {
+    /// The minimap, but only while it can be seen.
+    pub fn step(&mut self, s: &Shot, game_h: f64, rift: bool, now: f64) -> Option<Map> {
+        let mut clear = self.map.and_then(|m| m.check(s));
+        // Searching takes much longer than a look, so not every time while something lies over it.
+        if clear.is_none() && now >= self.next { clear = find_map(s, game_h, rift); self.next = now + 2.0; }
+        if clear.is_some() { self.map = clear; }
+        clear
+    }
 }
 
 /// What can be seen where a relic lies.
@@ -131,13 +152,11 @@ pub fn spot_in(s: &Shot, m: &Map, i: usize, sizes: &[f64], ours: bool) -> (Spot,
 #[derive(Debug, Clone, Copy)]
 struct Site { /** when it comes back, and whether that is the latest moment */ back: Option<(f64, bool)>, /** the last time it was surely there */ since: f64, /** it came at a time we knew, and not some time before */ sure: bool, /** its cross was seen since it came */ seen: bool, /** looks in a row that say something new */ news: u32, /** between which moments it comes back, as League says itself */ told: Option<(f64, f64)> }
 /// Follows the relics by the clock of the game. Each one either lies there, or is away and has a time at which it is back.
-pub struct Relics { map: Option<Map>, sites: [Site; 4], /** the last look, and when to search for the minimap again */ last: f64, next: f64 }
-impl Default for Relics { fn default() -> Self { Self { map: None, sites: FIRST.map(|t| Site { back: Some((t, false)), since: 0.0, sure: true, seen: false, news: 0, told: None }), last: 0.0, next: 0.0 } } }
+pub struct Relics { pub place: Place, sites: [Site; 4], /** the last look */ last: f64 }
+impl Default for Relics { fn default() -> Self { Self { place: Place::default(), sites: FIRST.map(|t| Site { back: Some((t, false)), since: 0.0, sure: true, seen: false, news: 0, told: None }), last: 0.0 } } }
 impl Relics {
-    /// Whether the minimap has been recognised.
-    pub fn found(&self) -> bool { self.map.is_some() }
     /// A new game. The minimap stays where it was.
-    pub fn restart(&mut self) { *self = Self { map: self.map, ..Default::default() }; }
+    pub fn restart(&mut self) { *self = Self { place: Place { map: self.place.map, ..Default::default() }, ..Default::default() }; }
     /// What League's own timers say, from `board`. They also know what the minimap can't show: a relic that was taken below the champions fighting on it.
     pub fn hear(&mut self, told: [Option<Told>; 4], now: f64) {
         for (t, told) in self.sites.iter_mut().zip(told) { match told {
@@ -156,10 +175,7 @@ impl Relics {
     pub fn step(&mut self, s: &Shot, game_h: f64, sizes: &[f64], now: f64) -> Vec<Relic> {
         if now < self.last - 5.0 { self.restart(); }
         self.last = now;
-        let mut clear = self.map.and_then(|m| m.check(s));
-        // Searching takes much longer than a look, so not every time while something lies over it.
-        if clear.is_none() && now >= self.next { clear = find_map(s, game_h); self.next = now + 2.0; }
-        if clear.is_some() { self.map = clear; }
+        let clear = self.place.step(s, game_h, false, now);
         for (i, t) in self.sites.iter_mut().enumerate() {
             // Time is up. Whether it really lies there shows as soon as nobody stands on it.
             if let Some((back, most)) = t.back && now >= back { *t = Site { back: None, since: back, sure: !most, seen: false, news: 0, told: None }; }
@@ -187,9 +203,20 @@ impl Relics {
                 _ => t.news = 0,
             }
         }
-        let Some(m) = self.map else { return vec![] };
+        let Some(m) = self.place.map else { return vec![] };
         self.sites.iter().enumerate().filter_map(|(i, t)| { let ((back, most), (x, y)) = (t.back?, m.relic(i)); (back > now).then_some(Relic { x, y, size: m.side, left: back - now, most }) }).collect()
     }
+}
+
+// ---- Inhibitors ----
+
+/// Where they stand on the Rift, from the game's own files: bottom, middle and top, blue's and then red's. ARAM has only the middle ones.
+const INHIBS: [(f64, f64); 6] = [(3453.0, 1236.0), (3203.0, 3208.0), (1171.0, 3572.0), (13605.0, 11319.0), (11600.0, 11667.0), (11261.0, 13675.0)];
+const ABYSS: [(f64, f64); 2] = [(3099.0, 3196.0), (9696.0, 9544.0)];
+/// Those that are down, by when they fell on the game's clock. One is gone for 5 minutes on the Rift and for 250 seconds in ARAM (300.02 in a recorded Rift game, and 249.97 to 250.00 in three of Mayhem).
+pub fn inhibs(m: &Map, fell: &[(usize, f64)], now: f64) -> Vec<Relic> {
+    let gone = if m.look >= RIFT { 300.0 } else { 250.0 };
+    fell.iter().map(|(i, at)| { let (x, y) = m.inhib(*i); Relic { x, y, size: m.side, left: at + gone - now, most: false } }).filter(|r| r.left > 0.0).collect()
 }
 
 // ---- League's own timers for the health relics ----

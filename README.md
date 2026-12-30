@@ -37,7 +37,7 @@ After this, Peel updates itself, but never during a champion select or a game.
    curl -fsSL https://github.com/DanielHosseini/Peel/releases/latest/download/install-mac.sh | bash
    ```
 
-2. Click “Peel can’t see your game” at the top of the window, then **Allow**, and turn on Peel in the list for screen recording. Without it you get no augment letters, health relic countdowns or ward reminder. The pictures never leave your Mac.
+2. Click “Peel can’t see your game” at the top of the window, then **Allow**, and turn on Peel in the list for screen recording. Without it you get no augment letters, countdowns on the minimap or ward reminder. The pictures never leave your Mac.
 3. Set League’s Window Mode to Borderless.
 
 Nobody has tried Peel on a real Mac yet. If you do, please [say how it went](https://github.com/DanielHosseini/Peel/issues).
@@ -65,7 +65,7 @@ Peel ranks your cards and the bench, marks one as the best pick and tells you wh
 </tr>
 <tr>
 <td><img src="docs/images/overlay-dead.webp" alt="An item to buy with the reason, and item gold per lane"><br>Peel tells you which boots to buy and which items help against these enemies, and why. While you’re dead, you also see who’s ahead in item gold.</td>
-<td><img src="docs/images/overlay-relics.webp" alt="Countdowns on health relics on the minimap"><br>ARAM’s health relics get a countdown on the minimap.</td>
+<td><img src="docs/images/overlay-relics.webp" alt="Countdowns on health relics on the minimap"><br>ARAM’s health relics and destroyed inhibitors get a countdown on the minimap. Inhibitors get one on Summoner’s Rift too.</td>
 </tr>
 <tr>
 <td><img src="docs/images/overlay-benchmark.webp" alt="1.2k ahead against Darius"><br>You see how you’re doing against your lane opponent. In ARAM, it’s against the average enemy.</td>
@@ -73,7 +73,7 @@ Peel ranks your cards and the bench, marks one as the best pick and tells you wh
 </tr>
 </table>
 
-You can turn off each part in Settings. `Ctrl + Shift + X` hides the whole overlay and brings it back, and Space hides the loading screen cards.
+You can turn off each part in Settings. There you can also turn on League’s own timers for all jungle camps on the minimap. `Ctrl + Shift + X` hides the whole overlay and brings it back, and Space hides the loading screen cards.
 
 On Windows, League has to be in Borderless or Windowed for this. In Fullscreen, Peel opens on your second screen instead.
 
@@ -89,7 +89,7 @@ There are also tier lists for ranked, ARAM and ARAM Mayhem, and Riot’s patch n
 
 <img src="docs/images/report.webp" alt="The gold lead of a game by minute, and a map with kills and deaths">
 
-You get the gold lead by minute, a map of where people died, what went well and what to work on. You can open your older games too.
+You get the gold lead by minute, a map of where people died, what went well and what to work on. You can open your older games too. If you play on more than one account, Peel keeps the games of each, and you switch between them at the top of the window.
 
 ## What Peel never does
 

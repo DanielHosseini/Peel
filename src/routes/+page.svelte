@@ -5,7 +5,7 @@
   import { Tween } from "svelte/motion";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { isTauri } from "@tauri-apps/api/core";
-  import { peel, call, onWindows, type Report, pct, gold, tiers, guess, spellNames, spawnIcon } from "$lib/peel.svelte";
+  import { peel, call, onWindows, nameOf, type Report, pct, gold, tiers, guess, spellNames, spawnIcon } from "$lib/peel.svelte";
   import Team from "$lib/Team.svelte";
   import Field from "$lib/Field.svelte";
   import Side from "$lib/Side.svelte";
@@ -13,6 +13,7 @@
   import Bans from "$lib/Bans.svelte";
   import Settings from "$lib/Settings.svelte";
   import About from "$lib/About.svelte";
+  import Accounts from "$lib/Accounts.svelte";
   import SpellNote from "$lib/SpellNote.svelte";
   import Combos from "$lib/Combos.svelte";
   import Benchmark from "$lib/Benchmark.svelte";
@@ -44,7 +45,7 @@
   let guide = $state<"" | "how" | "busy" | "done">("");
   const hidden = $derived(!!peel.state.fullscreen && peel.settings.overlay);
   /** A Mac without the permission for the screen, while something is turned on that needs it. */
-  const blind = $derived(!!peel.sight && (peel.settings.augments || (peel.settings.overlay && (peel.settings.relics || peel.settings.trinket))));
+  const blind = $derived(!!peel.sight && (peel.settings.augments || (peel.settings.overlay && (peel.settings.relics || peel.settings.inhibs || peel.settings.trinket))));
   $effect(() => { if (!hidden) { if (guide === "how") guide = peel.settings.overlay && peel.state.fullscreen === false ? "done" : ""; } else if (!guide && peel.statics && peel.settings.windowTip && st.phase === "idle" && page === "home" && !past && !champion && !settings) guide = "how"; });
   function seen() { if (guide && peel.settings.windowTip) peel.set({ windowTip: false }); guide = ""; }
   let settings = $state(import.meta.env.DEV && new URLSearchParams(location.search).has("settings")), now = $state(Date.now());
@@ -79,7 +80,7 @@
     if (settings) { if (by < 0) settings = false; return; }
     if (live) return;
     if (guide) { if (by < 0) seen(); return; }
-    if (by < 0 && page === "home" && !past && !champion && st.after?.report) { call("close_report"); return; }
+    if (by < 0 && page === "home" && !past && !champion && st.after?.report && !peel.other) { call("close_report"); return; }
     const to = trail[here + by];
     if (!to) return;
     asked++; here += by;
@@ -89,6 +90,13 @@
   }
   /** A back button on the page: a step back when you came from there, so that forward still works. */
   function up() { if (!past && behind?.past) return go(-1); const to = { page, past: null, champion: past ? champion : 0, spot: past ? spot : "", tab: past && champion ? tab : "", patch: "" }; if (same(trail[here - 1], to)) go(-1); else { asked++; morph(() => ({ past, champion, spot } = to)); } }
+  /** Another of your accounts. A game that is open belongs to the old one, and only Home and My champions are about your games. */
+  function switchTo(id: string) {
+    asked++; seen(); settings = false; past = null;
+    trail = trail.slice(0, here + 1).filter((p) => !p.past); here = trail.length - 1; behind = trail[here - 1];
+    if (!champion && page !== "champions") page = "home";
+    peel.view(id);
+  }
   const side = (e: MouseEvent) => (e.button === 3 ? -1 : e.button === 4 ? 1 : 0);
   const buys = $derived(game && peel.settings.items ? game.buys : []);
   const live = $derived(!!game || !!sel || !!lobby);
@@ -100,13 +108,19 @@
   const calm = $derived(({ offline: ["Start League", "Peel connects by itself when the client opens."], idle: ["Ready when you are", "Queue up and accept. Peel takes it from there."],
     queue: ["Finding a match", "Peel opens champion select when you accept."], found: ["Match found", "Accept it in League."], loading: ["Loading in", peel.settings.overlay ? "Advice moves to the overlay once the game starts." : "Your advice shows up here once the game starts."],
     after: after(), select: ["Champion select", ""], game: ["Joining your game", ""] } as Record<string, string[]>)[st.phase]);
+  /** While you look at an account that isn't signed in, Home says whose it is. A match that is being found matters more. */
+  const says = $derived.by(() => {
+    if (!peel.other || !["offline", "idle", "after"].includes(st.phase)) return calm;
+    const [now, last] = [peel.mine!.id, peel.mine!.last].map((id) => nameOf(peel.mine!.accounts.find((a) => a.id === id))[0]);
+    return [now, `${st.phase === "offline" ? "" : `You’re signed in as ${last}. `}Newer games on this account show up once you sign in to it.`];
+  });
   function after() {
     const a = st.after;
     if (!a) return ["Good game", "Queue again whenever you like."];
     const lane = !a.foe ? "" : Math.abs(a.lead) < 100 ? `, even on gold with ${peel.name(a.foe)}` : `, ${gold(Math.abs(a.lead))} gold ${a.lead > 0 ? "ahead of" : "behind"} ${peel.name(a.foe)}`;
     return [a.won === null ? "Good game" : a.won ? "Victory" : "Defeat", `${a.kda.join(" / ")} on ${peel.name(a.champ)}${lane}.`];
   }
-  const runeNote = $derived(!sel ? "" : ({ saved: "Set in League", saving: "Setting in League", off: "Pick one to set it in League", yours: "Your own page is active, so it stays", nothing: "" } as Record<string, string>)[sel.runeState] ?? sel.runeState);
+  const runeNote = $derived(!sel ? "" : ({ saved: "Set in League", saving: "Setting in League", off: peel.settings.autoRunes ? "Click a page to use it in League" : "“Set my runes” is off in Settings. Click a page to use it.", yours: "Your own page is active, so it stays", nothing: "" } as Record<string, string>)[sel.runeState] ?? sel.runeState);
   /** League has Peel's two spells, or shows them in a moment. */
   const spellsOn = $derived(!!sel?.bestSpells && (sel.bestSpells.every((s, i) => s === sel.spells[i]) || sel.spellState === "set"));
   /** What you have instead of them, or what went wrong. */
@@ -150,6 +164,7 @@
     {#if hidden && !live}<button class="mode" aria-expanded={!!guide} onclick={() => { if (guide) seen(); else { settings = false; guide = "how"; } }}>League is in Fullscreen</button>{/if}
     {#if blind && !live && !settings}<button class="mode" onclick={() => { guide = ""; settings = true; }}>Peel can’t see your game</button>{/if}
     {#if peel.update?.ready && !live}<button class="mode new" title="Peel {peel.update.ready} is ready" onclick={() => call("reopen")}>Restart to update</button>{/if}
+    {#if !live}<Accounts pick={switchTo} />{/if}
     <button aria-expanded={settings} onclick={() => { guide = ""; settings = !settings; }}>Settings</button>
     <button aria-label="Minimise" onclick={() => win("minimize")}><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10" stroke="currentColor" stroke-width="1.5" /></svg></button>
     <button aria-label={!peel.settings.closeToTray ? "Quit" : onWindows ? "Close to tray" : "Hide"} onclick={() => win("close")}><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9" stroke="currentColor" stroke-width="1.5" /></svg></button>
@@ -229,7 +244,8 @@
                   <h2>Runes <span class="soft" role="status">{runeNote}</span></h2>
                   <div class="runes" role="group" aria-label="Rune pages">
                     {#each sel.runes as r, i (r.page.perks[0])}
-                      <button aria-pressed={i === sel.rune} class:on={i === sel.rune} onclick={() => call("choose_rune", { index: i })}>
+                      {@const on = sel.runeOn && i === sel.rune}
+                      <button aria-pressed={on} class:on onclick={() => call("choose_rune", { index: i })}>
                         <img src={peel.runeIcon(r.page.perks[0])} alt="" width="40" height="40" />
                         <span><strong>{peel.rune(r.page.perks[0])}</strong><span class="soft num">{r.source === "riot" ? "Riot’s suggestion" : r.source === "lane" ? `${pct(r.rate)} into ${peel.name(sel.foe)}` : `${pct(r.rate)}, most played`}</span></span>
                       </button>
@@ -292,10 +308,10 @@
     {:else if page === "champions"}<Champions {show} />
     {:else if page === "tiers"}<TierList {show} />
     {:else if page === "patches"}<Patches bind:at={patch} />
-    {:else if st.after?.report && peel.statics}
+    {:else if st.after?.report && peel.statics && !peel.other}
       <After report={st.after.report} note={st.phase === "queue" ? "Finding your next match." : ""} {show} />
     {:else}
-      <Home title={calm[0]} line={calm[1]} open={(r) => (past = r)} {show} />
+      <Home title={says[0]} line={says[1]} open={(r) => (past = r)} {show} />
     {/if}
   </div>
 </main>

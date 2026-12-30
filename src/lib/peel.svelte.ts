@@ -9,7 +9,7 @@ export type Ban = Pick & { role: string; grade: string };
 export type Rune = { page: { primary: number; sub: number; perks: number[] }; games: number; rate: number; source: "usual" | "lane" | "riot" };
 export type Select = {
   allies: Seat[]; enemies: Seat[]; banned: number[]; bench: Pick[]; hasBench: boolean; offered: boolean; /** ARAM: the cards or the bench from left to right, as League has them */ shown: number[]; /** the one to mark in `bench` or `picks`, in ARAM with a sentence. Null while its numbers are still coming in */ best: { champ: number; text: string; why: string } | null; /** those in `bench` or `picks` that a click gets you now */ free: number[]; step: "ban" | "pick" | "wait" | "done"; endsAt: number;
-  role: string; champ: number; picks: Pick[]; bans: Ban[]; teamBans: Ban[]; runes: Rune[]; rune: number; runeState: string; /** the ways to build your champion, which one is on top of League's shop, and why. No reason means that you picked it */ ways: Way[]; way: number; wayWhy: string; shop: string; spells: number[]; /** the two Peel would take, on your keys */ bestSpells: number[] | null; spellState: string; /** for ten seconds after Peel switched them */ spellNote: SpellNote | null; foe: number; tip: string; waiting: boolean;
+  role: string; champ: number; picks: Pick[]; bans: Ban[]; teamBans: Ban[]; runes: Rune[]; rune: number; runeState: string; /** League uses the page at `rune`. Without it that one is only the best one */ runeOn: boolean; /** the ways to build your champion, which one is on top of League's shop, and why. No reason means that you picked it */ ways: Way[]; way: number; wayWhy: string; shop: string; spells: number[]; /** the two Peel would take, on your keys */ bestSpells: number[] | null; spellState: string; /** for ten seconds after Peel switched them */ spellNote: SpellNote | null; foe: number; tip: string; waiting: boolean;
   combos: Combo[]; skills: SkillPlan | null; about: About | null; augments: AugmentTip[];
 };
 export type Way = { name: string; items: number[] };
@@ -48,19 +48,21 @@ export type Lobby = { people: Person[]; lines: { champ: number; ours: boolean; h
 export type Row = { champ: number; gold: number; level: number; kda: number[]; me: boolean; dead: boolean };
 export type Game = {
   allies: Row[]; enemies: Row[]; threat: { champ: number; ahead: boolean; line: string } | null; /** until you have boots, one or two pairs come first */ buys: { item: number; gold: number; why: string; boots: boolean }[];
-  skill: string | null; next: string | null; bench: Bench[]; rival: number; /** your lead in item gold so far */ trend: number[]; /** seconds until the benchmark starts */ benchIn: number; spawns: { name: string; left: number }[]; /** `size` is the minimap's side, and with `most` it can be back sooner */ relics: { x: number; y: number; size: number; left: number; most: boolean }[]; /** middle and size, as parts of the screen */ trinket: [number, number, number] | null; /** which trinket you have, or 0 */ ward: number; combos: Combo[]; dead: boolean;
+  skill: string | null; next: string | null; bench: Bench[]; rival: number; /** your lead in item gold so far */ trend: number[]; /** seconds until the benchmark starts */ benchIn: number; spawns: { name: string; left: number }[]; /** `size` is the minimap's side, and with `most` it can be back sooner */ relics: { x: number; y: number; size: number; left: number; most: boolean }[]; /** inhibitors that are down */ inhibs: { x: number; y: number; size: number; left: number }[]; /** middle and size, as parts of the screen */ trinket: [number, number, number] | null; /** which trinket you have, or 0 */ ward: number; combos: Combo[]; dead: boolean;
   offers: { x: number; y: number; best: boolean; sure: boolean; tip: AugmentTip }[];
 };
 export type After = { won: boolean | null; champ: number; kda: number[]; gold: number; foe: number; lead: number; report: Report | null };
 export type State = {
   phase: "offline" | "idle" | "queue" | "found" | "select" | "loading" | "game" | "after"; mode: "rift" | "aram" | "mayhem" | "arena" | "classic" | "other";
-  select: Select | null; game: Game | null; after: After | null; lobby: Lobby | null; noStats: boolean; /** null until something has told us */ fullscreen: boolean | null; /** the whole overlay, with the shortcut */ hidden: boolean; /** only the loading screen cards, with Space */ away: boolean;
+  select: Select | null; game: Game | null; after: After | null; lobby: Lobby | null; noStats: boolean; /** null until something has told us */ fullscreen: boolean | null; /** League’s own timers for every jungle camp. null while League hasn’t said */ campTimers: boolean | null; /** the whole overlay, with the shortcut */ hidden: boolean; /** only the loading screen cards, with Space */ away: boolean;
 };
 export type Settings = { autoRunes: boolean; popUp: boolean; augments: boolean; players: boolean; secondScreen: boolean; itemSets: boolean; bench: boolean; spells: boolean; /** the best champion, in League's own window */ bestPick: boolean;
-  /** "auto" until Peel has seen in your games which key you use */ flash: "auto" | "left" | "right"; overlay: boolean; objectives: boolean; relics: boolean; trinket: boolean; items: boolean; skill: boolean; details: boolean; shortcut: string; closeToTray: boolean; startWithWindows: boolean; /** still has to explain Borderless */ windowTip: boolean; /** gets newer versions by itself */ updates: boolean };
+  /** "auto" until Peel has seen in your games which key you use */ flash: "auto" | "left" | "right"; overlay: boolean; objectives: boolean; relics: boolean; inhibs: boolean; trinket: boolean; items: boolean; skill: boolean; details: boolean; shortcut: string; closeToTray: boolean; startWithWindows: boolean; /** still has to explain Borderless */ windowTip: boolean; /** gets newer versions by itself */ updates: boolean };
 /** One of your own games. `at` is when it started. */
 export type Past = { id: number; at: number; mode: string; champ: number; won: boolean; remake: boolean; kda: number[]; secs: number; damage: number; cs: number; items: number[] };
-export type Mine = { games: Past[]; whole: boolean; points: Record<string, number>; rank: string; /** by mode, "rift" for all with lanes, and "all" */ looks: Record<string, Look> };
+export type Mine = { games: Past[]; whole: boolean; points: Record<string, number>; rank: string; /** by mode, "rift" for all with lanes, and "all" */ looks: Record<string, Look>; /** whose games these are, and who is signed in, or was last */ id: string; last: string; /** `last` first */ accounts: Account[] };
+/** `name` is "Name#TAG", without the tag when only an older game told it, or empty. `champ` is the one played most. */
+export type Account = { id: string; name: string; /** the picture you chose in League, once Peel has heard which */ icon: number | null; rank: string; games: number; champ: number };
 export type Placed = { champ: number; role: string; main: boolean; grade: string; rate: number; games: number; picked: number; banned: number };
 /** A letter of " " means that the list has only an order. */
 export type Board = { patch: string; champs: Placed[] };
@@ -96,10 +98,10 @@ const shards: Record<number, [string, string]> = { 5001: ["Health for each level
 /** Riot's own clip of an ability, as on their website. A few champions have none. */
 export const clip = (champ: number, key: string, kind: "webm" | "mp4" | "jpg") => { const n = `${champ}`.padStart(4, "0"); return `https://d28xe8vt774jo5.cloudfront.net/champion-abilities/${n}/ability_${n}_${key}1.${kind}`; };
 class Peel {
-  state = $state<State>({ phase: "offline", mode: "other", select: null, game: null, after: null, lobby: null, noStats: false, fullscreen: null, hidden: false, away: false });
+  state = $state<State>({ phase: "offline", mode: "other", select: null, game: null, after: null, lobby: null, noStats: false, fullscreen: null, campTimers: null, hidden: false, away: false });
   statics = $state.raw<Statics | null>(null);
   settings = $state<Settings>({ autoRunes: true, popUp: true, augments: true, players: true, secondScreen: true, itemSets: true, bench: true, spells: true, bestPick: true,
-    flash: "auto", overlay: true, objectives: true, relics: true, trinket: true, items: true, skill: true, details: true, shortcut: "Ctrl+Shift+X", closeToTray: true, startWithWindows: false, windowTip: true, updates: true });
+    flash: "auto", overlay: true, objectives: true, relics: true, inhibs: true, trinket: true, items: true, skill: true, details: true, shortcut: "Ctrl+Shift+X", closeToTray: true, startWithWindows: false, windowTip: true, updates: true });
 
   /** What keeps Peel from seeing the game on a Mac: your permission ("ask"). */
   sight = $state<"" | "ask">("");
@@ -111,6 +113,10 @@ class Peel {
   rift = $derived(this.state.mode === "rift" || this.state.mode === "classic");
   /** Your games, also from before League was opened. */
   mine = $state.raw<Mine | null>(null);
+  /** The account you picked to look at, or "" for the one that is signed in, or was last. */
+  private who = "";
+  /** You are looking at an account that isn't the one signed in. */
+  other = $derived(!!this.mine && this.mine.id !== this.mine.last);
   /** Goes up when new statistics for the tier list are in. */
   placed = $state(0);
   /** Goes up when there is more for the champion page that is open. */
@@ -121,23 +127,35 @@ class Peel {
   /** The overlay leaves out your games and the tier list, as it never shows them. */
   async start(pages = true) {
     if (!isTauri()) {
-      if (import.meta.env.DEV) { const d = await import("./demo"); this.statics = await d.statics(); this.state = d.demo(new URLSearchParams(location.search).get("demo") ?? "idle"); this.mine = await call<Mine>("get_mine"); await this.look(); this.update = await call("get_update"); }
+      if (import.meta.env.DEV) { const d = await import("./demo"); this.statics = await d.statics(); this.state = d.demo(new URLSearchParams(location.search).get("demo") ?? "idle"); this.settings.autoRunes = new URLSearchParams(location.search).get("runes") !== "off"; await this.read(); await this.look(); this.update = await call("get_update"); }
       return;
     }
-    await listen<State>("state", (e) => (this.state = e.payload));
+    await listen<State>("state", (e) => { this.state = e.payload; if (this.who && ["select", "loading", "game"].includes(e.payload.phase)) this.view(""); });
     await listen<Settings>("settings", (e) => (this.settings = e.payload));
     await listen("ready", () => this.load(pages));
-    if (pages) { await listen("update", async () => (this.update = await invoke("get_update"))); await listen("mine", async () => (this.mine = await invoke<Mine | null>("get_mine"))); await listen("tiers", () => { this.placed++; this.sheets++; }); await listen("sheet", () => this.sheets++); }
+    if (pages) { await listen("update", async () => (this.update = await invoke("get_update"))); await listen("mine", () => this.read()); await listen("tiers", () => { this.placed++; this.sheets++; }); await listen("sheet", () => this.sheets++); }
     await this.load(pages);
   }
   private async load(pages: boolean) {
     this.settings = await invoke<Settings>("get_settings");
     this.statics = await invoke<Statics | null>("get_statics");
     if (pages) { await this.look(); this.update = await invoke("get_update"); }
-    if (pages) { this.mine = await invoke<Mine | null>("get_mine"); this.known.clear(); this.placed++; this.sheets++; }
+    if (pages) { await this.read(); this.known.clear(); this.placed++; this.sheets++; }
     const s = await invoke<State | null>("get_state");
     if (s) this.state = s;
   }
+  private async read() {
+    const { who, mine: old } = this, m = await call<Mine | null>("get_mine", { account: who });
+    // You picked another one meanwhile.
+    if (who !== this.who) return;
+    // Someone else has signed in, so now it is about them.
+    if (who && m && old && m.last !== old.last) return this.view("");
+    this.mine = m ?? null;
+  }
+  /** Shows the games of one of your accounts. What Peel does in League always goes by the one signed in, so a champion select brings that one back. */
+  async view(id: string) { this.who = id === this.mine?.last ? "" : id; await this.read(); }
+  /** Whether you still want to see this account. Right after you pick another one, `mine` is the old one for a moment. */
+  shows(id: string) { return id === (this.who || this.mine?.last); }
   /** Task Manager can turn "Start with Windows" off, so ask again before showing the switches. */
   async refresh() { const now = await call<Settings>("get_settings"); if (now) this.settings = now; await this.look(); }
   /** Whether Peel can see the game. With `ask` macOS asks you for that. */
@@ -148,6 +166,8 @@ class Peel {
     this.settings = { ...old, ...change };
     try { await call("save_settings", { change }); return ""; } catch (e) { this.settings = old; await this.refresh(); return String(e); }
   }
+  /** Changes a setting in League itself. Gives back a sentence when that didn't work. */
+  async setCampTimers(on: boolean): Promise<string> { try { await call("set_camp_timers", { on }); this.state.campTimers = on; return ""; } catch (e) { return String(e); } }
   /** What is known about a champion now. Peel asks for the rest, and `sheets` goes up when it is there. */
   async sheet(champ: number, spot: string) {
     const s = await call<Sheet | null>("get_sheet", { champ, spot });
@@ -158,6 +178,7 @@ class Peel {
   item = (i: number) => this.statics?.items[i] ?? "";
   rune = (r: number) => this.statics?.runes[r]?.[0] ?? shards[r]?.[0] ?? "";
   face = (c: number) => `${CDN}/${this.statics?.version}/img/champion/${this.statics?.champs[c]?.[1]}.png`;
+  avatar = (i: number) => `${CDN}/${this.statics?.version}/img/profileicon/${i}.png`;
   tall = (c: number) => `${CDN}/img/champion/loading/${this.statics?.champs[c]?.[1]}_0.jpg`;
   splash = (c: number) => `${CDN}/img/champion/splash/${this.statics?.champs[c]?.[1]}_0.jpg`;
   spellIcon = (i: number) => `${CDN}/${this.statics?.version}/img/spell/Summoner${spellNames[i]?.[1]}.png`;
@@ -179,6 +200,8 @@ export const call = async <T,>(cmd: string, args?: Record<string, unknown>): Pro
   if (import.meta.env.DEV) return (await import("./demo")).answer(cmd, args) as T;
   return undefined as T;
 };
+/** What an account is called, and the part after the #. */
+export const nameOf = (a: Account | undefined) => { const [name, tag = ""] = (a?.name ?? "").split("#"); return [name || "Unnamed account", tag]; };
 /** What to show as someone's rank, or in Arena how well they know their champion. Empty while it is still being looked up. */
 export const standing = (p: Person) => (p.bot ? "Bot" : p.private ? "Private profile" : peel.state.mode !== "arena" ? p.rank || (p.waiting === 3 ? "" : "Unranked") : p.points === null ? "" : p.points ? `${mastery(p.points)} mastery` : "No mastery");
 /** The game's own picture of what is about to appear. */

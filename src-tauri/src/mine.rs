@@ -1,7 +1,7 @@
 //! Your own games, kept on this computer. The client only remembers so many, so what it once told stays here and your record grows.
 use crate::{report::{self, Look, Seen}, store::store};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// How far back to ask the client, and how many to show. The database keeps the older ones too.
@@ -40,10 +40,10 @@ pub fn read(v: &Value) -> Vec<Past> {
     }).collect()
 }
 
-/// One account. Peel shows the one that was last logged in.
+/// One account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Me { /** newest first */ pub games: Vec<Past>, /** everything the client had was read once */ pub whole: bool, pub points: HashMap<i64, i64>, pub rank: String }
+pub struct Me { /** newest first */ pub games: Vec<Past>, /** everything the client had was read once */ pub whole: bool, pub points: HashMap<i64, i64>, pub rank: String, /** "Name#TAG". Only the name when it comes from an older game, and empty when no game says it either */ pub name: String, /** the picture you chose in League. None until League said which */ pub icon: Option<i64> }
 impl Me {
     /// Won and played on a champion, remakes left out. ARAM and Mayhem count together, and apart from Summoner's Rift.
     pub fn record(&self, champ: i64, aram: bool) -> Option<[i64; 2]> {
@@ -80,7 +80,28 @@ impl Me {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Book { pub last: String, pub all: HashMap<String, Me> }
+/// A line in the list of your accounts. `champ` is the one played most there, or 0.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Account { pub id: String, pub name: String, pub icon: Option<i64>, pub rank: String, pub games: usize, pub champ: i64 }
 impl Book {
     pub fn load() -> Self { store().book(KEEP) }
+    /// The account that is signed in, or was last. Champion select always goes by this one, whichever you look at.
     pub fn me(&self) -> Option<&Me> { self.all.get(&self.last) }
+    /// Everyone who signed in here: `last` first, then whoever played last.
+    pub fn accounts(&self) -> Vec<Account> {
+        let mut all: Vec<_> = self.all.iter().filter(|(id, m)| **id == self.last || !m.games.is_empty() || !m.name.is_empty()).collect();
+        all.sort_by_key(|(id, m)| (**id != self.last, m.games.first().map_or(0, |g| -g.at), id.as_str()));
+        all.into_iter().map(|(id, m)| {
+            let mut played: HashMap<i64, i64> = HashMap::new();
+            for g in &m.games { *played.entry(g.champ).or_default() += 1; }
+            Account { id: id.clone(), name: m.name.clone(), icon: m.icon, rank: m.rank.clone(), games: m.games.len(), champ: played.into_iter().max_by_key(|(c, n)| (*n, -c)).map_or(0, |x| x.0) }
+        }).collect()
+    }
+    /// What the start pages show about one account. One that isn't there, such as "", means `last`.
+    pub fn page(&self, id: &str) -> Option<Value> {
+        let (id, m) = self.all.get_key_value(id).or_else(|| self.all.get_key_value(&self.last))?;
+        let mut v = serde_json::to_value(m).ok()?;
+        (v["looks"], v["id"], v["last"], v["accounts"]) = (json!(m.looks()), json!(id), json!(self.last), json!(self.accounts()));
+        Some(v)
+    }
 }

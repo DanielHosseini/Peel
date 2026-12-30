@@ -17,12 +17,14 @@
   const at = $derived(options.some((o) => o[0] === mode) ? mode : "all");
   const games = $derived(at === "all" ? all : all.filter((g) => g.mode === at));
   const last = $derived(sum(games.filter((g) => !g.remake).slice(0, 20)));
-  const back = $derived(st.phase === "after" && st.after ? st.after.champ : st.phase === "found" ? 53 : (list && games.find((g) => peel.name(g.champ))?.champ) || 432);
+  // Not the id of the account that is signed in: that comes a moment after the start, and the title would slide in twice.
+  const whose = $derived(peel.other ? peel.mine?.id : "");
+  const back = $derived(st.phase === "after" && st.after && !peel.other ? st.after.champ : st.phase === "found" ? 53 : (list && games.find((g) => peel.name(g.champ))?.champ) || 432);
 </script>
 
 <section class:list>
   {#if peel.statics}{#key back}<img class="back" src={peel.splash(back)} alt="" in:fade={{ duration: 900 }} />{/key}{/if}
-  {#key st.phase}
+  {#key `${st.phase} ${whose}`}
     <div class="say" in:fly={{ y: 20, duration: 520, easing: cubicOut }}>
       <div>
         <p class="big">{title}</p>
@@ -41,7 +43,7 @@
   {#if list}
     <div class="games">
       <div class="bar"><h2>Your games</h2>{#if options.length > 2}<Switcher label="Mode" {options} bind:value={() => at, (v) => (mode = v)} />{/if}</div>
-      <div class="two">{#key at}<div><Games {games} {open} /></div><You {games} mode={at} visit={(c) => show(c, ["aram", "mayhem"].includes(at) ? at : "", "you")} />{/key}</div>
+      <div class="two">{#key `${at} ${peel.mine?.id}`}<div><Games {games} {open} /></div><You {games} mode={at} visit={(c) => show(c, ["aram", "mayhem"].includes(at) ? at : "", "you")} />{/key}</div>
     </div>
   {/if}
 </section>

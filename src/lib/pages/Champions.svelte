@@ -21,7 +21,8 @@
 </script>
 
 {#if !all.length}
-  {#if peel.state.phase === "offline"}<Lineup title="Who do you really win on?" line="Open League once and Peel reads your past games. After that your champions are always here." />
+  {#if peel.other}<Lineup title="No games on this account yet" line="Sign in to it in League once and Peel reads them." />
+  {:else if peel.state.phase === "offline"}<Lineup title="Who do you really win on?" line="Open League once and Peel reads your past games. After that your champions are always here." />
   {:else if peel.mine?.whole}<Lineup title="Your first game starts it all" line="Play one with any champion and you’ll see here how it goes." />
   {:else}<Lineup busy title="Reading your games" line="This takes a moment the first time." />{/if}
 {:else}
@@ -31,7 +32,7 @@
       {#if !peel.statics}
         <div class="ghosts">{#each [0, 1, 2, 3, 4] as i (i)}<span class="ghost" style:height="56px"></span>{/each}</div>
       {:else}
-        <p class="soft">From {all.length} games since {since}.{peel.mine?.whole || peel.state.phase === "offline" ? "" : " Peel is still reading older ones."}</p>
+        <p class="soft">From {all.length} games since {since}.{peel.mine?.whole || peel.other || peel.state.phase === "offline" ? "" : " Peel is still reading older ones."}</p>
         <table>
           <thead><tr><th scope="col">Champion</th>{#each cols as [k, name] (k)}<th scope="col" aria-sort={by === k ? "descending" : undefined}><button class:on={by === k} onclick={() => (by = k)}>{name}</button></th>{/each}</tr></thead>
           <tbody>

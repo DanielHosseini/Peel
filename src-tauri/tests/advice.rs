@@ -1541,12 +1541,12 @@ fn relics_are_seen_on_a_sharp_mac_screen() {
         let s = relics(&all.map(|i| (i, what)), lit);
         // League draws every pixel of the screen, or only every point and macOS makes that twice as large.
         let large = cut(&s.px, s.w * 4, (s.w, s.h), (0.0, 0.0, s.w as f64, s.h as f64), (s.w * 2, s.h * 2));
-        for (s, game_h) in [(&s, 2160.0), (&large, 4320.0)] { let m = find_map(s, game_h).unwrap(); assert_eq!(all.map(|i| spot_in(s, &m, i, &[1.0, 2.0], false).0), [want; 4], "{what} {lit} {game_h}"); }
+        for (s, game_h) in [(&s, 2160.0), (&large, 4320.0)] { let m = find_map(s, game_h, false).unwrap(); assert_eq!(all.map(|i| spot_in(s, &m, i, &[1.0, 2.0], false).0), [want; 4], "{what} {lit} {game_h}"); }
     }
     // A 14 inch MacBook Pro shows 1512 x 982 points, and the smallest minimap there is about this large.
     let s = relics(&[(0, 'g'), (1, 'g'), (2, 'g'), (3, 'g')], true);
     let small = cut(&s.px, s.w * 4, (s.w, s.h), (0.0, 0.0, s.w as f64, s.h as f64), (s.w * 9 / 10, s.h * 9 / 10));
-    let m = find_map(&small, 1944.0).unwrap();
+    let m = find_map(&small, 1944.0, false).unwrap();
     assert_eq!(all.map(|i| spot_in(&small, &m, i, &[1.0, 2.0], false).0), [Spot::Bare; 4]);
 }
 
@@ -1636,25 +1636,85 @@ fn leagues_own_timers_beat_the_minimap() {
     assert_eq!(look(&mut t, &[(0, 'c')], true, 350.5, 351.0), "");
 }
 
+/// One of Riot's minimaps in the lower right of a screen, in fog. Also where it is. `light` says how bright a place is, from 0 to 1 in both directions.
+fn minimap(look: usize, game_h: f64, part: f64, tint: [f64; 3], light: impl Fn(f64, f64) -> f64) -> (Shot, f64, f64, f64) {
+    let looks = std::fs::read("data/minimaps.gray").unwrap();
+    assert_eq!(looks.len(), (GROUND.len() + 6) * 64 * 64, "ARAM's and six of the Rift");
+    let (side, n) = (game_h * part, (game_h * 0.55) as usize);
+    let (x0, y0) = (n as f64 - side * 1.0424, n as f64 - side * 1.0495);
+    let grey = |x: usize, y: usize| looks[(look * 64 + y.min(63)) * 64 + x.min(63)] as f64;
+    let mut s = Shot { w: n, h: n, px: vec![255; n * n * 4] };
+    for y in 0..n { for x in 0..n {
+        let (u, v) = (((x as f64 - x0) / side * 64.0 - 0.5).max(0.0), ((y as f64 - y0) / side * 64.0 - 0.5).max(0.0));
+        let (a, b, p, q) = (u as usize, v as usize, u.fract(), v.fract());
+        let inside = x as f64 >= x0 && y as f64 >= y0 && (x as f64) < x0 + side && (y as f64) < y0 + side;
+        let l = if inside { light(u / 64.0, v / 64.0) * ((grey(a, b) * (1.0 - p) + grey(a + 1, b) * p) * (1.0 - q) + (grey(a, b + 1) * (1.0 - p) + grey(a + 1, b + 1) * p) * q) } else { ((x * 7 + y * 3) % 90) as f64 };
+        for k in 0..3 { s.px[(y * n + x) * 4 + k] = (l * tint[2 - k]) as u8; }
+    } }
+    (s, x0, y0, side)
+}
+
+/// The number that Peel draws there, as dark as it can be: 1.1 em to each side and 0.6 up and down.
+fn label(s: &mut Shot, r: &Relic) {
+    let em = (r.size * 0.044).max(11.0);
+    for y in (r.y - 0.6 * em) as usize..(r.y + 0.6 * em) as usize { for x in (r.x - 1.1 * em) as usize..(r.x + 1.1 * em) as usize { let at = (y * s.w + x) * 4; let c = if (x + y) % 5 < 2 { 250 } else { 12 }; s.px[at..at + 3].fill(c); } }
+}
+
+#[test]
+fn inhibitors_count_down_where_they_stood() {
+    // Every look of the Rift, partly in fog and in other sizes.
+    for (i, (game_h, part)) in [(1080.0, 0.24), (1080.0, 0.473), (2160.0, 0.236), (1440.0, 0.29), (768.0, 0.21), (1440.0, 0.4)].into_iter().enumerate() {
+        let (s, x0, y0, side) = minimap(GROUND.len() + i, game_h, part, [1.0; 3], |u, v| if (u * 5.0) as i32 % 2 == (v * 4.0) as i32 % 2 { 0.9 } else { 0.4 });
+        assert!(find_map(&s, game_h, false).is_none(), "look {i} is no ARAM map");
+        let mut place = Place::default();
+        let m = place.step(&s, game_h, true, 0.0).unwrap_or_else(|| panic!("look {i} not found"));
+        assert!((m.side - side).abs() < side * 0.012 && (m.x - x0).abs() < side * 0.012 && (m.y - y0).abs() < side * 0.012, "look {i}: {m:?}, and it is at {x0} {y0} {side}");
+        // Blue's at the bottom, a third of the way in, and red's on top.
+        let down = inhibs(&m, &[(0, 1500.0), (5, 1620.4)], 1700.0);
+        assert_eq!(down.iter().map(|r| r.left.ceil()).collect::<Vec<_>>(), [100.0, 221.0]);
+        for (r, (u, v)) in down.iter().zip([(0.2384, 0.9102), (0.7592, 0.0864)]) { assert!((r.x - x0 - u * side).abs() < side * 0.015 && (r.y - y0 - v * side).abs() < side * 0.015, "look {i}: {r:?}"); }
+        assert!(inhibs(&m, &[(0, 1500.0)], 1800.0).is_empty(), "it is back after five minutes");
+        // Our own numbers are in the next picture, and it has to be the same map.
+        let mut ours = Shot { w: s.w, h: s.h, px: s.px.clone() };
+        for r in inhibs(&m, &[0, 1, 2, 3, 4, 5].map(|i| (i, 1690.0)), 1700.0) { label(&mut ours, &r); }
+        let seen = place.step(&ours, game_h, true, 0.5).unwrap_or_else(|| panic!("look {i} lost"));
+        assert_eq!((seen.x, seen.y, seen.side, seen.look), (m.x, m.y, m.side, m.look));
+        // The shop lies over it. The numbers stay where the minimap was seen last.
+        assert!(place.step(&Shot { w: s.w, h: s.h, px: vec![20; s.px.len()] }, game_h, true, 1.0).is_none() && place.map == Some(seen));
+    }
+    let (s, x0, y0, side) = minimap(0, 1080.0, 0.24, [1.0; 3], |_, _| 0.37);
+    assert!(find_map(&s, 1080.0, true).is_none(), "and ARAM is not the Rift");
+    let m = find_map(&s, 1080.0, false).unwrap();
+    let down = inhibs(&m, &[(1, 700.0), (4, 760.0)], 900.0);
+    assert_eq!(down.iter().map(|r| r.left).collect::<Vec<_>>(), [50.0, 110.0], "they come back sooner in ARAM");
+    for (r, (u, v)) in down.iter().zip([(0.241, 0.7515), (0.754, 0.2579)]) { assert!((r.x - x0 - u * side).abs() < 3.0 && (r.y - y0 - v * side).abs() < 3.0, "{r:?}"); }
+    // On the smallest screen their numbers still leave the relics beside them alone.
+    let (mut s, ..) = minimap(0, 800.0, 0.236, GROUND[0].map(|c| c * 3.0 / GROUND[0].iter().sum::<f64>()), |_, _| 0.37);
+    let m = find_map(&s, 800.0, false).unwrap();
+    let before = [0, 1, 2, 3].map(|i| spot(&s, &m, i, 1.0, false));
+    for r in inhibs(&m, &[(1, 700.0), (4, 760.0)], 900.0) { label(&mut s, &r); }
+    assert_eq!([0, 1, 2, 3].map(|i| spot(&s, &m, i, 1.0, false)), before);
+}
+
+#[test]
+fn the_game_says_which_inhibitors_are_down() {
+    let s = statics();
+    let down = |events: serde_json::Value| live::parse(&json!({ "activePlayer": { "riotId": "me" }, "allPlayers": [{ "riotId": "me", "team": "ORDER" }], "events": { "Events": events }, "gameData": { "gameTime": 2000.0 } }), &s).unwrap().inhibs;
+    let e = |what: &str, name: &str, at: f64| json!({ "EventName": what, what: name, "EventTime": at, "KillerName": "Minion_T200L0S14N0086" });
+    assert_eq!(down(json!([e("TurretKilled", "Turret_TOrder_L0_P1_3812066093_0", 1400.0), e("InhibKilled", "Inhib_TOrder_L0_P1_2971077479_0", 1500.0), e("InhibKilled", "Inhib_TChaos_L2_P1_2351107073", 1620.5), e("InhibKilled", "Inhib_TChaos_L1_P1_1931666598_0", 1630.0)])), [(0, 1500.0), (5, 1620.5), (4, 1630.0)]);
+    // One is back, and another one fell for the second time.
+    assert_eq!(down(json!([e("InhibKilled", "Inhib_TOrder_L1_P1_196971597_0", 700.0), e("InhibKilled", "Inhib_TChaos_L1_P1_2432143522_0", 720.0), e("InhibRespawningSoon", "Inhib_TOrder_L1_P1_196971597_0", 935.0), e("InhibRespawned", "Inhib_TOrder_L1_P1_196971597_0", 950.0), e("InhibRespawned", "Inhib_TChaos_L1_P1_2432143522_0", 970.0), e("InhibKilled", "Inhib_TChaos_L1_P1_2432143522_0", 981.0)])), [(4, 981.0)]);
+    // As in Riot's own description.
+    assert_eq!(down(json!([e("InhibKilled", "Barracks_T2_R1", 1000.0), e("InhibKilled", "Barracks_T1_L1", 1001.0), e("InhibKilled", "Something_New", 1002.0), e("InhibKilled", "Inhib_T200_L1_P1_1931666598", 1003.0)])), [(3, 1000.0), (2, 1001.0), (4, 1003.0)]);
+}
+
 #[test]
 fn every_look_of_the_aram_map_is_recognised() {
     // Riot's own pictures, in fog, in other sizes and on other screens. The inner relics are there and the outer ones are gone.
-    let looks = std::fs::read("data/minimaps.gray").unwrap();
-    assert_eq!(looks.len(), GROUND.len() * 64 * 64);
     for (i, (game_h, part)) in [(1080.0, 0.24), (1080.0, 0.354), (2160.0, 0.236), (1440.0, 0.29), (1440.0, 0.4)].into_iter().enumerate() {
-        let side: f64 = game_h * part;
-        let n = (game_h * 0.55) as usize;
-        let (x0, y0, tint) = (n as f64 - side * 1.0424, n as f64 - side * 1.0495, GROUND[i].map(|c| c * 3.0 / GROUND[i].iter().sum::<f64>()));
-        let grey = |x: usize, y: usize| looks[(i * 64 + y.min(63)) * 64 + x.min(63)] as f64;
-        let mut s = Shot { w: n, h: n, px: vec![255; n * n * 4] };
-        for y in 0..n { for x in 0..n {
-            let (u, v) = (((x as f64 - x0) / side * 64.0 - 0.5).max(0.0), ((y as f64 - y0) / side * 64.0 - 0.5).max(0.0));
-            let (a, b, p, q) = (u as usize, v as usize, u.fract(), v.fract());
-            let inside = x as f64 >= x0 && y as f64 >= y0 && (x as f64) < x0 + side && (y as f64) < y0 + side;
-            let l = if inside { 0.37 * ((grey(a, b) * (1.0 - p) + grey(a + 1, b) * p) * (1.0 - q) + (grey(a, b + 1) * (1.0 - p) + grey(a + 1, b + 1) * p) * q) } else { ((x * 7 + y * 3) % 90) as f64 };
-            for k in 0..3 { s.px[(y * n + x) * 4 + k] = (l * tint[2 - k]) as u8; }
-        } }
-        let m = find_map(&s, game_h).unwrap_or_else(|| panic!("look {i} not found"));
+        let (mut s, x0, y0, side) = minimap(i, game_h, part, GROUND[i].map(|c| c * 3.0 / GROUND[i].iter().sum::<f64>()), |_, _| 0.37);
+        let n = s.w;
+        let m = find_map(&s, game_h, false).unwrap_or_else(|| panic!("look {i} not found"));
         assert!(m.look == i && (m.side - side).abs() < side * 0.006 && (m.x - x0).abs() < 2.5 && (m.y - y0).abs() < 2.5, "look {i}: {m:?}, and it is at {x0} {y0} {side}");
         for r in [0, 3] { let (x, y) = m.relic(r); for d in -4..5 { for w in -1..2 { for (dx, dy) in [(d, w), (w, d)] { let p = ((y.round() as i32 + dy) * n as i32 + x.round() as i32 + dx) as usize * 4; s.px[p..p + 3].copy_from_slice(&[108, 186, 150]); } } } }
         assert_eq!([0, 1, 2, 3].map(|r| spot(&s, &m, r, 1.0, false)), [(Spot::Cross, false), (Spot::Bare, false), (Spot::Bare, false), (Spot::Cross, false)], "look {i}");
@@ -1737,7 +1797,7 @@ fn a_smaller_screen_works_too() {
         let scale = a as f64 / b as f64;
         let mut r = Relics::default();
         r.step(&small(picture("minimap")), game_h, &[1.0], 1.0);
-        assert!(r.found(), "{game_h}");
+        assert!(r.place.map.is_some(), "{game_h}");
         assert!(find_slot(&small(picture("items")), game_h, &picture("3340")).is_none(), "{game_h}: the round icon under the items is no ward");
         let t = find_slot(&small(picture("items")), game_h, &picture("3135"));
         assert!(t.is_some_and(|t| (t.0 - 319.0 * scale).abs() < 3.0), "{game_h} {t:?}");
@@ -1942,7 +2002,7 @@ fn a_low_screen_is_read_larger() {
         let k = zoom(h as i32) as usize;
         let low = |name: &str| { let s = picture(name); let (w, h) = (s.w * h / 2160, s.h * h / 2160); scaled(&scaled(&s, w, h), w * k, h * k) };
         let mut r = Relics::default(); r.step(&low("minimap"), (h * k) as f64, &[k as f64], 1.0);
-        assert!(r.found(), "{h}");
+        assert!(r.place.map.is_some(), "{h}");
     }
 }
 

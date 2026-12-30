@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { fly } from "./motion";
   import { cubicOut } from "svelte/easing";
   import Preview, { type Kind } from "./Preview.svelte";
@@ -21,6 +21,7 @@
     ["augments", "Augments", `Grades the Mayhem augments you’re offered from S to D for the champion you’re playing, and marks the best one. A question mark means that few people take it on your champion, so the letter is Peel’s guess. Needs League in English${onWindows ? ", and a Windows language that can read text on screen" : ""}.`],
     ["objectives", "Objective reminders", "Tells you a minute before a dragon, Void Grubs, Rift Herald or Baron spawns, and counts down the last 15 seconds. Not in Swiftplay, which has its own times."],
     ["relics", "ARAM health relics", "Counts down on the minimap, right where each relic lies, until it’s back. A < in front of the number means your team didn’t see it being taken, so it can be back sooner. Your minimap has to be on the right side."],
+    ["inhibs", "Inhibitors", "Counts down on the minimap, right where a destroyed inhibitor stood, until it’s back. Works on Summoner’s Rift and in ARAM, but not in Swiftplay. Your minimap has to be on the right side."],
     ["trinket", "Trinket reminder", "Shows “Ward ready” above your items when your ward or sweeper is back. After ten seconds only its picture stays, until you use it."],
     ["players", "Loading screen", `Everyone’s win rate and how they usually play, in every mode. On Summoner’s Rift you also see their lane and rank. ${onWindows ? "Space hides it and brings it back. " : ""}In Rift games, other players’ names are sent to a stats site to look them up. Yours isn’t.`],
   ];
@@ -38,6 +39,24 @@
   // One place at a time can have something to say, right where it happened.
   let problem = $state({ at: "", text: "" }), recording = $state(false);
   async function set(at: string, change: Partial<Settings>) { const text = await peel.set(change); if (text || problem.at === at) problem = { at, text }; }
+
+  // This one is League's own setting, not ours. League has to be open for it, and a running game would undo the change.
+  const shut = $derived(peel.state.phase === "offline" ? "Open League to change this." : ["loading", "game"].includes(peel.state.phase) ? "You’re in a game, so change it there under Interface." : peel.state.campTimers === null ? "League hasn’t said yet how this is set." : "");
+  const timers = $derived(peel.state.campTimers);
+  let changing = false, wanted = false;
+  async function setTimers(box: HTMLInputElement) {
+    wanted = box.checked;
+    if (changing) return;
+    changing = true;
+    // A second click while League is still busy with the first one counts too.
+    let text: string, sent: boolean;
+    do { sent = wanted; text = await peel.setCampTimers(sent); } while (!text && sent !== wanted);
+    changing = false;
+    if (text || problem.at === "timers") problem = { at: "timers", text };
+    box.checked = !!peel.state.campTimers;
+  }
+  // League can be slow and take it after all. Then what we said about it is no longer true.
+  $effect(() => { void timers; untrack(() => { if (problem.at === "timers") problem = { at: "", text: "" }; }); });
 
   function record() { recording = true; problem = { at: "", text: "" }; call("pause_shortcut", { pause: true }); }
   function stop() { if (!recording) return; recording = false; problem = { at: "", text: "" }; listen(); }
@@ -88,7 +107,7 @@
           <li>
             <div class="row keys">
               <strong>Peel can’t see your game yet</strong>
-              <span class="soft" id="sight-help">{peel.asked ? "Is Peel turned on in macOS’ list for screen recording? Then restart it, because macOS won’t let it look before that." : "It reads augments, health relics and your trinket from the screen, and macOS wants your OK for that. Click Allow, turn on Peel in the list for screen recording, and let macOS reopen it. The pictures never leave your Mac."}</span>
+              <span class="soft" id="sight-help">{peel.asked ? "Is Peel turned on in macOS’ list for screen recording? Then restart it, because macOS won’t let it look before that." : "It reads augments, your minimap and your trinket from the screen, and macOS wants your OK for that. Click Allow, turn on Peel in the list for screen recording, and let macOS reopen it. The pictures never leave your Mac."}</span>
               <span class="two"><button type="button" class="plain" aria-describedby="sight-help" onclick={() => peel.look(true)}>{peel.asked ? "Open the list" : "Allow"}</button>{#if peel.asked}<button type="button" class="plain" onclick={() => call("reopen")}>Restart Peel</button>{/if}</span>
             </div>
           </li>
@@ -105,6 +124,17 @@
       </ul>
       <ul class="cards">
         {#each overlay as [k, name, help] (k)}<li class="card">{@render card(k, k, name, help)}</li>{/each}
+        <li class="card">
+          <label class:off={!timers}>
+            <Preview kind="timers" />
+            <span class="text">
+              <span class="name"><strong>Jungle timers</strong><input type="checkbox" role="switch" name="timers" aria-describedby={shut ? "timers-shut timers-help" : "timers-help"} checked={!!timers} aria-disabled={!!shut} onclick={(e) => { if (shut) e.preventDefault(); }} onchange={(e) => setTimers(e.currentTarget)} /></span>
+              <span class="soft" id="timers-help">Turns on “Enable All Minimap Timers” in League, so you can see when each jungle camp is back. A camp gets a timer when your team sees it being cleared.</span>
+            </span>
+          </label>
+          {#if shut}<p class="extra" id="timers-shut">{shut}</p>{/if}
+          {@render trouble("timers")}
+        </li>
       </ul>
     {:else if tab === "select"}
       <ul class="cards">
@@ -160,6 +190,7 @@
   .off :global(.pic) { opacity: 0.35; filter: grayscale(1); }
   .extra { display: grid; justify-items: start; gap: var(--s2); padding: 0 var(--s4) var(--s4); font-size: var(--small); color: var(--soft); }
   input[role="switch"] { appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 0; border-radius: 12px; background: var(--line); cursor: pointer; transition: background-color var(--fast); }
+  input[role="switch"][aria-disabled="true"] { opacity: 0.5; cursor: default; }
   input[role="switch"]::before { content: ""; position: absolute; inset: 3px auto auto 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--soft); transition: transform var(--fast) var(--ease), background-color var(--fast); }
   input[role="switch"]:checked { background: var(--us); }
   input[role="switch"]:checked::before { transform: translateX(16px); background: var(--bg); }

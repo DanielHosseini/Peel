@@ -359,6 +359,63 @@ fn the_first_database_gets_real_accounts() {
 }
 
 #[test]
+fn accounts_from_before_names_and_pictures() {
+    let d = empty("names");
+    let games = |ids: std::ops::RangeInclusive<i64>| Me { games: ids.rev().map(past).collect(), whole: true, rank: "Gold IV".into(), points: [(53, 9)].into(), ..Default::default() };
+    let named = |name: &str| Report { players: vec![report::Line { name: "Someone else".into(), ..Default::default() }, report::Line { me: true, name: name.into(), ..Default::default() }], ..Default::default() };
+    {
+        let db = Store::open(&d);
+        assert!(db.put_me("nameless", &games(1..=2)) && db.put_me("other", &games(1..=2)) && db.put_me("me", &games(1..=4)));
+        // The newest game that has a name says it, as people can change theirs. One read before 27 December 2026 has none.
+        assert!([(1, "Oldest"), (2, "Newer"), (3, "")].iter().all(|(id, name)| db.put_report("me", *id, &named(name), true)) && db.put_report("other", 1, &named("Second"), true) && db.put_report("nameless", 2, &named(""), true));
+    }
+    // As version 2 had it, with one game that makes no sense.
+    let c = rusqlite::Connection::open(d.join(store::FILE)).unwrap();
+    c.execute_batch("ALTER TABLE accounts DROP COLUMN icon; ALTER TABLE accounts DROP COLUMN name; UPDATE games SET report = '{ half' WHERE account = 'me' AND id = 4; PRAGMA user_version = 2;").unwrap();
+    drop(c);
+    fs::copy(d.join(store::FILE), d.join("old.db")).unwrap();
+    let names = |db: &Store| { let b = db.book(9); ["me", "other", "nameless"].map(|who| b.all[who].name.clone()) };
+    for _ in 0..2 {
+        let db = Store::open(&d);
+        let b = db.book(9);
+        assert_eq!((names(&db), b.last.as_str(), b.all["me"].rank.as_str(), b.all["me"].points[&53], b.all["me"].games.len(), b.all["me"].whole), (["Newer", "Second", ""].map(String::from), "me", "Gold IV", 9, 4, true));
+    }
+    // Signing in brings the whole name, and it is there at the next start.
+    { let db = Store::open(&d); assert!(db.put_me("other", &Me { name: "Second#EUW".into(), ..games(1..=2) })); }
+    assert_eq!((names(&Store::open(&d)), Store::open(&d).book(9).last), (["Newer", "Second#EUW", ""].map(String::from), "other".into()));
+    // Version 3 had the names, and they stay as they are.
+    let c = rusqlite::Connection::open(d.join(store::FILE)).unwrap();
+    c.execute_batch("ALTER TABLE accounts DROP COLUMN icon; PRAGMA user_version = 3;").unwrap();
+    drop(c);
+    fs::copy(d.join(store::FILE), d.join("named.db")).unwrap();
+    let icons = |db: &Store| { let b = db.book(9); ["me", "other", "nameless"].map(|who| b.all[who].icon) };
+    {
+        let db = Store::open(&d);
+        assert_eq!((names(&db), icons(&db)), (["Newer", "Second#EUW", ""].map(String::from), [None; 3]));
+        // The picture of another account doesn't make it the last one signed in.
+        assert!(db.put_me("other", &Me { name: "Second#EUW".into(), icon: Some(0), ..games(1..=2) }) && db.put_icon("me", 588));
+    }
+    let db = Store::open(&d);
+    assert_eq!((names(&db), icons(&db), db.book(9).last), (["Newer", "Second#EUW", ""].map(String::from), [Some(588), Some(0), None], "other".into()));
+    drop(db);
+    // A damaged file from before either still gives its accounts back. Here one index is torn.
+    for (file, last, name) in [("old.db", "me", ""), ("named.db", "other", "Newer")] {
+        let mut old = fs::read(d.join(file)).unwrap();
+        let c = rusqlite::Connection::open(d.join(file)).unwrap();
+        let page: usize = c.query_row("SELECT rootpage FROM sqlite_schema WHERE name = 'newest'", [], |r| r.get(0)).unwrap();
+        drop(c);
+        old[(page - 1) * 4096..page * 4096].fill(7);
+        fs::write(d.join(store::FILE), old).unwrap();
+        let db = Store::open(&d);
+        let b = db.book(9);
+        assert!(d.join("peel.damaged.db").exists() && b.last == last && b.all.len() == 3 && b.all["me"].name == name && b.all["me"].rank == "Gold IV" && b.all["me"].games.len() == 4, "{file}");
+        drop(db);
+        fs::remove_file(d.join("peel.damaged.db")).unwrap();
+    }
+    let _ = fs::remove_dir_all(d);
+}
+
+#[test]
 fn a_torn_database_gives_back_your_games() {
     let d = empty("torn");
     let r = Report { players: vec![Default::default(); 10], story: Some(report::Story { gold: vec![[1000, 2000, 3000]; 250], ..Default::default() }), ..Default::default() };

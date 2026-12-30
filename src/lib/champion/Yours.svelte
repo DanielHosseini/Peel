@@ -14,7 +14,7 @@
 
 {#if !all.length}
   <h3>{peel.mine?.whole ? `You haven’t played ${peel.name(champ)} yet` : `No games on ${peel.name(champ)} so far`}</h3>
-  <p class="soft">{points ? `Not lately, at least. You have ${mastery(points)} mastery on it. ` : ""}{peel.mine?.whole ? "Your games show up here by themselves." : "Peel hasn’t read all your games yet. It does that while League is open."}</p>
+  <p class="soft">{points ? `Not lately, at least. You have ${mastery(points)} mastery on it. ` : ""}{peel.mine?.whole ? "Your games show up here by themselves." : `Peel hasn’t read all your games yet. It does that while ${peel.other ? "you’re signed in to this account" : "League is open"}.`}</p>
 {:else}
   <div class="head">
     <dl class="facts num">
@@ -29,7 +29,7 @@
     {#if options.length > 2}<Switcher label="Mode" {options} bind:value={() => now, (v) => (mode = v)} />{/if}
   </div>
   <div class="two">
-    <div>{#key now}<Games {games} {open} />{/key}</div>
+    <div>{#key `${now} ${peel.mine?.id}`}<Games {games} {open} />{/key}</div>
     {#if real.length >= 3}<aside><h3>Your last {Math.min(20, real.length)} on {peel.name(champ)}</h3><Form games={real.slice(0, 20)} /></aside>{/if}
   </div>
 {/if}

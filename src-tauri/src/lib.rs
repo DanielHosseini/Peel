@@ -55,12 +55,14 @@ async fn take_champion(champ: i64) -> Result<(), String> { engine()?.take(champ)
 #[tauri::command]
 async fn go_borderless() -> Result<(), String> { engine()?.go_borderless().await }
 #[tauri::command]
-fn close_report() { if let Some(e) = ENGINE.get() { e.update(|s| s.after = None); } }
-/// Your own games, rank and mastery, as far as Peel knows them.
-#[tauri::command(async)]
-fn get_mine() -> Option<Value> { let e = ENGINE.get()?; let b = e.book.read().unwrap(); let m = b.me()?; let mut v = serde_json::to_value(m).ok()?; v["looks"] = serde_json::to_value(m.looks()).ok()?; Some(v) }
+async fn set_camp_timers(on: bool) -> Result<(), String> { engine()?.set_camp_timers(on).await }
 #[tauri::command]
-async fn get_game(id: i64) -> Result<Value, String> { engine()?.game(id).await }
+fn close_report() { if let Some(e) = ENGINE.get() { e.update(|s| s.after = None); } }
+/// Your own games, rank and mastery, as far as Peel knows them. `account` is one of yours, or "" for the one signed in last.
+#[tauri::command(async)]
+fn get_mine(account: String) -> Option<Value> { ENGINE.get()?.book.read().unwrap().page(&account) }
+#[tauri::command]
+async fn get_game(account: String, id: i64) -> Result<Value, String> { engine()?.game(&account, id).await }
 #[tauri::command(async)]
 fn get_tiers(mode: String) -> advise::Board { ENGINE.get().map(|e| e.tiers(&mode)).unwrap_or_default() }
 /// Everything about one champion. More comes in after the first time, and `sheet` says when to ask again.
@@ -168,7 +170,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|_, _, ev| {
             if ev.state() == ShortcutState::Pressed { if let Some(e) = ENGINE.get() { e.press(); } }
         }).build())
-        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, choose_way, choose_spells, take_champion, go_borderless, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
+        .invoke_handler(tauri::generate_handler![get_state, get_statics, choose_rune, choose_way, choose_spells, take_champion, go_borderless, set_camp_timers, close_report, get_settings, save_settings, pause_shortcut, watch, get_mine, get_game, get_tiers, get_sheet, get_matchup, get_pros, get_patches, get_patch, read_online, sight, reopen, get_update])
         .on_window_event(|w, ev| if let tauri::WindowEvent::CloseRequested { api, .. } = ev { api.prevent_close(); if w.label() == "main" && !settings().close_to_tray { quit(w.app_handle()); return; } let _ = w.hide(); #[cfg(windows)] if let Ok(h) = w.hwnd() { vision::hide(h.0 as _); } })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
